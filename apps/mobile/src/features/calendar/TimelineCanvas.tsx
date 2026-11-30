@@ -14,6 +14,7 @@ import {
   StyleSheet,
   Text,
   View,
+  type ViewStyle,
 } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
@@ -67,6 +68,44 @@ const MIN_HOUR_HEIGHT = 52;
 const MAX_HOUR_HEIGHT = 116;
 const DEFAULT_HOUR_HEIGHT = 74;
 
+function useIsTouchWeb(): boolean {
+  const [isTouchWeb, setIsTouchWeb] = useState(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') {
+      return false;
+    }
+    if (typeof window.matchMedia === 'function') {
+      return window.matchMedia('(pointer: coarse)').matches;
+    }
+    return 'ontouchstart' in window;
+  });
+
+  useEffect(() => {
+    if (
+      Platform.OS !== 'web' ||
+      typeof window === 'undefined' ||
+      typeof window.matchMedia !== 'function'
+    ) {
+      return undefined;
+    }
+
+    const mediaQuery = window.matchMedia('(pointer: coarse)');
+    const updateMatch = () => {
+      setIsTouchWeb(mediaQuery.matches);
+    };
+    updateMatch();
+
+    if (typeof mediaQuery.addEventListener === 'function') {
+      mediaQuery.addEventListener('change', updateMatch);
+      return () => mediaQuery.removeEventListener('change', updateMatch);
+    }
+
+    mediaQuery.addListener(updateMatch);
+    return () => mediaQuery.removeListener(updateMatch);
+  }, []);
+
+  return isTouchWeb;
+}
+
 export interface TimelineCanvasHandle {
   resolveDropMinute: (absoluteX: number, absoluteY: number) => number | null;
   scrollToMinutes: (minutes: number) => void;
@@ -106,6 +145,7 @@ interface PositionedBlockProps {
   hourHeight: number;
   columnIndex: number;
   columnCount: number;
+  disableDragGestures?: boolean;
   onInteractionChange: (interacting: boolean) => void;
   onPressBlock: (block: WorkBlockRecord) => void;
   onMoveBlock: (blockId: string, newStartTime: string, newEndTime: string) => void;
@@ -119,6 +159,7 @@ const TimelineBlockItem: React.FC<PositionedBlockProps> = React.memo(
     hourHeight,
     columnIndex,
     columnCount,
+    disableDragGestures = false,
     onInteractionChange,
     onPressBlock,
     onMoveBlock,
@@ -277,6 +318,141 @@ const TimelineBlockItem: React.FC<PositionedBlockProps> = React.memo(
     const typeLabel =
       BLOCK_TYPE_META[block.blockType]?.label ?? 'EVENTO';
 
+    const blockCard = (
+      <Pressable
+        onPress={() => onPressBlock(block)}
+        style={[
+          styles.blockGlassCard,
+          {
+            backgroundColor: hexWithAlpha(
+              accent,
+              isDragging || isResizing ? 0.24 : 0.14
+            ),
+            borderColor:
+              isDragging || isResizing
+                ? accent
+                : hexWithAlpha(accent, 0.34),
+          },
+          (isDragging || isResizing) && styles.activeLiftShadow,
+        ]}
+      >
+        {/* Barra lateral de color (Liquid Glass) */}
+        <View style={[styles.blockAccentBar, { backgroundColor: accent }]} />
+
+        <View style={styles.blockInner}>
+          <View style={styles.blockTopLine}>
+            {block.linkedTaskId ? (
+              <Pressable
+                onPress={() => onToggleLinkedTask(block.linkedTaskId!)}
+                hitSlop={8}
+                style={styles.inlineCheckBtn}
+              >
+                {isLinkedCompleted ? (
+                  <View
+                    style={[
+                      styles.inlineCheckedCircle,
+                      { backgroundColor: accent },
+                    ]}
+                  >
+                    <Check size={10} color="#FFFFFF" strokeWidth={2.6} />
+                  </View>
+                ) : (
+                  <Circle size={15} color={accent} strokeWidth={2.1} />
+                )}
+              </Pressable>
+            ) : block.blockType === 'work_shift' ? (
+              <Briefcase size={12} color={accent} strokeWidth={2.1} />
+            ) : (
+              <Zap size={12} color={accent} strokeWidth={2.1} />
+            )}
+
+            <Text
+              style={[
+                styles.blockTitle,
+                { color: theme.textPrimary },
+                isLinkedCompleted && {
+                  textDecorationLine: 'line-through',
+                  color: theme.textMuted,
+                },
+              ]}
+              numberOfLines={1}
+            >
+              {block.title}
+            </Text>
+
+            {block.alertMinutesBefore !== null &&
+            block.alertMinutesBefore !== undefined ? (
+              <Bell size={11} color={accent} strokeWidth={2} />
+            ) : null}
+
+            <Text style={[styles.blockTimeMeta, { color: accent }]}>
+              {isDragging || isResizing
+                ? `${minutesToTime(effectiveStart)}–${minutesToTime(effectiveEnd)}`
+                : block.isOvernightStart
+                  ? `${block.startTime}–${block.endTime} (+1d)`
+                  : block.isOvernightContinuation
+                    ? `00:00–${block.endTime} · Cont.`
+                    : `${block.startTime}–${block.endTime}`}
+            </Text>
+          </View>
+
+          {!isCompact ? (
+            <View style={styles.blockSubLine}>
+              <Text
+                style={[styles.blockCategoryPill, { color: accent }]}
+                numberOfLines={1}
+              >
+                {typeLabel} · {formatDurationShort(effectiveDuration)}
+              </Text>
+              {block.locationOrLink ? (
+                <View style={styles.blockLocationMini}>
+                  <MapPin
+                    size={10}
+                    color={theme.textSecondary}
+                    strokeWidth={1.8}
+                  />
+                  <Text
+                    style={[
+                      styles.blockLocationText,
+                      { color: theme.textSecondary },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {block.locationOrLink}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+          ) : null}
+        </View>
+
+        {/* Badge flotante al arrastrar / redimensionar */}
+        {isDragging || isResizing ? (
+          <View style={[styles.liveBadge, { backgroundColor: accent }]}>
+            <Text style={styles.liveBadgeText}>
+              {isResizing
+                ? `${formatDurationShort(effectiveDuration)} (${minutesToTime(effectiveEnd)})`
+                : `${minutesToTime(effectiveStart)} – ${minutesToTime(effectiveEnd)}`}
+            </Text>
+          </View>
+        ) : null}
+
+        {/* Grip inferior para estirar la duración */}
+        {!disableDragGestures ? (
+          <GestureDetector gesture={resizeGesture} touchAction="none">
+            <View style={styles.resizeGripArea}>
+              <View
+                style={[
+                  styles.resizeGripPill,
+                  { backgroundColor: hexWithAlpha(accent, 0.55) },
+                ]}
+              />
+            </View>
+          </GestureDetector>
+        ) : null}
+      </Pressable>
+    );
+
     return (
       <View
         style={[
@@ -290,138 +466,13 @@ const TimelineBlockItem: React.FC<PositionedBlockProps> = React.memo(
           },
         ]}
       >
-        <GestureDetector gesture={moveGesture}>
-          <Pressable
-            onPress={() => onPressBlock(block)}
-            style={[
-              styles.blockGlassCard,
-              {
-                backgroundColor: hexWithAlpha(
-                  accent,
-                  isDragging || isResizing ? 0.24 : 0.14
-                ),
-                borderColor:
-                  isDragging || isResizing
-                    ? accent
-                    : hexWithAlpha(accent, 0.34),
-              },
-              (isDragging || isResizing) && styles.activeLiftShadow,
-            ]}
-          >
-            {/* Barra lateral de color (Liquid Glass) */}
-            <View style={[styles.blockAccentBar, { backgroundColor: accent }]} />
-
-            <View style={styles.blockInner}>
-              <View style={styles.blockTopLine}>
-                {block.linkedTaskId ? (
-                  <Pressable
-                    onPress={() => onToggleLinkedTask(block.linkedTaskId!)}
-                    hitSlop={8}
-                    style={styles.inlineCheckBtn}
-                  >
-                    {isLinkedCompleted ? (
-                      <View
-                        style={[
-                          styles.inlineCheckedCircle,
-                          { backgroundColor: accent },
-                        ]}
-                      >
-                        <Check size={10} color="#FFFFFF" strokeWidth={2.6} />
-                      </View>
-                    ) : (
-                      <Circle size={15} color={accent} strokeWidth={2.1} />
-                    )}
-                  </Pressable>
-                ) : block.blockType === 'work_shift' ? (
-                  <Briefcase size={12} color={accent} strokeWidth={2.1} />
-                ) : (
-                  <Zap size={12} color={accent} strokeWidth={2.1} />
-                )}
-
-                <Text
-                  style={[
-                    styles.blockTitle,
-                    { color: theme.textPrimary },
-                    isLinkedCompleted && {
-                      textDecorationLine: 'line-through',
-                      color: theme.textMuted,
-                    },
-                  ]}
-                  numberOfLines={1}
-                >
-                  {block.title}
-                </Text>
-
-                {block.alertMinutesBefore !== null &&
-                block.alertMinutesBefore !== undefined ? (
-                  <Bell size={11} color={accent} strokeWidth={2} />
-                ) : null}
-
-                <Text style={[styles.blockTimeMeta, { color: accent }]}>
-                  {isDragging || isResizing
-                    ? `${minutesToTime(effectiveStart)}–${minutesToTime(effectiveEnd)}`
-                    : block.isOvernightStart
-                      ? `${block.startTime}–${block.endTime} (+1d)`
-                      : block.isOvernightContinuation
-                        ? `00:00–${block.endTime} · Cont.`
-                        : `${block.startTime}–${block.endTime}`}
-                </Text>
-              </View>
-
-              {!isCompact ? (
-                <View style={styles.blockSubLine}>
-                  <Text
-                    style={[styles.blockCategoryPill, { color: accent }]}
-                    numberOfLines={1}
-                  >
-                    {typeLabel} · {formatDurationShort(effectiveDuration)}
-                  </Text>
-                  {block.locationOrLink ? (
-                    <View style={styles.blockLocationMini}>
-                      <MapPin
-                        size={10}
-                        color={theme.textSecondary}
-                        strokeWidth={1.8}
-                      />
-                      <Text
-                        style={[
-                          styles.blockLocationText,
-                          { color: theme.textSecondary },
-                        ]}
-                        numberOfLines={1}
-                      >
-                        {block.locationOrLink}
-                      </Text>
-                    </View>
-                  ) : null}
-                </View>
-              ) : null}
-            </View>
-
-            {/* Badge flotante al arrastrar / redimensionar */}
-            {isDragging || isResizing ? (
-              <View style={[styles.liveBadge, { backgroundColor: accent }]}>
-                <Text style={styles.liveBadgeText}>
-                  {isResizing
-                    ? `${formatDurationShort(effectiveDuration)} (${minutesToTime(effectiveEnd)})`
-                    : `${minutesToTime(effectiveStart)} – ${minutesToTime(effectiveEnd)}`}
-                </Text>
-              </View>
-            ) : null}
-
-            {/* Grip inferior para estirar la duración */}
-            <GestureDetector gesture={resizeGesture}>
-              <View style={styles.resizeGripArea}>
-                <View
-                  style={[
-                    styles.resizeGripPill,
-                    { backgroundColor: hexWithAlpha(accent, 0.55) },
-                  ]}
-                />
-              </View>
-            </GestureDetector>
-          </Pressable>
-        </GestureDetector>
+        {disableDragGestures ? (
+          blockCard
+        ) : (
+          <GestureDetector gesture={moveGesture} touchAction="pan-y">
+            {blockCard}
+          </GestureDetector>
+        )}
       </View>
     );
   }
@@ -435,6 +486,7 @@ interface PositionedReminderProps {
   hourHeight: number;
   columnIndex: number;
   columnCount: number;
+  disableDragGestures?: boolean;
   onInteractionChange: (interacting: boolean) => void;
   onToggleComplete: (taskId: string) => void;
   onMoveReminder: (taskId: string, newStartMinutes: number) => void;
@@ -448,6 +500,7 @@ const TimelineReminderItem: React.FC<PositionedReminderProps> = React.memo(
     hourHeight,
     columnIndex,
     columnCount,
+    disableDragGestures = false,
     onInteractionChange,
     onToggleComplete,
     onMoveReminder,
@@ -515,6 +568,83 @@ const TimelineReminderItem: React.FC<PositionedReminderProps> = React.memo(
 
     const coral = CALENDAR_COLORS.reminderCoral;
 
+    const reminderCard = (
+      <View
+        style={[
+          styles.compactReminderCard,
+          {
+            backgroundColor: task.isCompleted
+              ? theme.cardMuted
+              : CALENDAR_COLORS.reminderCoralSoft,
+            borderColor: task.isCompleted
+              ? theme.glassBorder
+              : isDragging
+                ? coral
+                : CALENDAR_COLORS.reminderCoralBorder,
+          },
+          isDragging && styles.activeLiftShadow,
+        ]}
+      >
+        <Pressable
+          onPress={() => {
+            triggerCalendarHaptic('success');
+            onToggleComplete(task.id);
+          }}
+          hitSlop={10}
+          style={styles.reminderCheckBtn}
+        >
+          {task.isCompleted ? (
+            <View
+              style={[styles.reminderCheckedDot, { backgroundColor: coral }]}
+            >
+              <Check size={10} color="#FFFFFF" strokeWidth={2.6} />
+            </View>
+          ) : (
+            <Circle size={17} color={coral} strokeWidth={2.2} />
+          )}
+        </Pressable>
+
+        <View style={styles.compactTextCol}>
+          <Text
+            style={[
+              styles.compactTitle,
+              { color: theme.textPrimary },
+              task.isCompleted && {
+                textDecorationLine: 'line-through',
+                color: theme.textMuted,
+              },
+            ]}
+            numberOfLines={1}
+          >
+            {task.title}
+          </Text>
+          <Text style={[styles.compactSub, { color: coral }]}>
+            Recordatorio · {minutesToTime(effectiveStart)}
+          </Text>
+        </View>
+
+        {task.isFlagged ? (
+          <Flag size={11} color={coral} strokeWidth={2} />
+        ) : null}
+
+        {!task.isCompleted ? (
+          <Pressable
+            onPress={() => onOpenSnooze(task)}
+            hitSlop={8}
+            style={[
+              styles.miniSnoozeBtn,
+              {
+                backgroundColor: theme.card,
+                borderColor: CALENDAR_COLORS.reminderCoralBorder,
+              },
+            ]}
+          >
+            <AlarmSleep size={12} color={coral} strokeWidth={2} />
+          </Pressable>
+        ) : null}
+      </View>
+    );
+
     return (
       <View
         style={[
@@ -528,82 +658,13 @@ const TimelineReminderItem: React.FC<PositionedReminderProps> = React.memo(
           },
         ]}
       >
-        <GestureDetector gesture={dragGesture}>
-          <View
-            style={[
-              styles.compactReminderCard,
-              {
-                backgroundColor: task.isCompleted
-                  ? theme.cardMuted
-                  : CALENDAR_COLORS.reminderCoralSoft,
-                borderColor: task.isCompleted
-                  ? theme.glassBorder
-                  : isDragging
-                    ? coral
-                    : CALENDAR_COLORS.reminderCoralBorder,
-              },
-              isDragging && styles.activeLiftShadow,
-            ]}
-          >
-            <Pressable
-              onPress={() => {
-                triggerCalendarHaptic('success');
-                onToggleComplete(task.id);
-              }}
-              hitSlop={10}
-              style={styles.reminderCheckBtn}
-            >
-              {task.isCompleted ? (
-                <View
-                  style={[styles.reminderCheckedDot, { backgroundColor: coral }]}
-                >
-                  <Check size={10} color="#FFFFFF" strokeWidth={2.6} />
-                </View>
-              ) : (
-                <Circle size={17} color={coral} strokeWidth={2.2} />
-              )}
-            </Pressable>
-
-            <View style={styles.compactTextCol}>
-              <Text
-                style={[
-                  styles.compactTitle,
-                  { color: theme.textPrimary },
-                  task.isCompleted && {
-                    textDecorationLine: 'line-through',
-                    color: theme.textMuted,
-                  },
-                ]}
-                numberOfLines={1}
-              >
-                {task.title}
-              </Text>
-              <Text style={[styles.compactSub, { color: coral }]}>
-                Recordatorio · {minutesToTime(effectiveStart)}
-              </Text>
-            </View>
-
-            {task.isFlagged ? (
-              <Flag size={11} color={coral} strokeWidth={2} />
-            ) : null}
-
-            {!task.isCompleted ? (
-              <Pressable
-                onPress={() => onOpenSnooze(task)}
-                hitSlop={8}
-                style={[
-                  styles.miniSnoozeBtn,
-                  {
-                    backgroundColor: theme.card,
-                    borderColor: CALENDAR_COLORS.reminderCoralBorder,
-                  },
-                ]}
-              >
-                <AlarmSleep size={12} color={coral} strokeWidth={2} />
-              </Pressable>
-            ) : null}
-          </View>
-        </GestureDetector>
+        {disableDragGestures ? (
+          reminderCard
+        ) : (
+          <GestureDetector gesture={dragGesture} touchAction="pan-y">
+            {reminderCard}
+          </GestureDetector>
+        )}
       </View>
     );
   }
@@ -752,10 +813,14 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
     ref
   ) => {
     const { theme } = useTheme();
+    const isTouchWeb = useIsTouchWeb();
     const scrollViewRef = useRef<ScrollView>(null);
     const viewportRef = useRef<View>(null);
+    const hoursLayerRef = useRef<View>(null);
     const scrollOffsetRef = useRef(0);
     const hasAutoScrolledRef = useRef(false);
+    const webLongPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const webLongPressStartRef = useRef<{ x: number; y: number } | null>(null);
 
     const [hourHeight, setHourHeight] = useState(DEFAULT_HOUR_HEIGHT);
     const [isScrollEnabled, setIsScrollEnabled] = useState(true);
@@ -889,6 +954,16 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
       [hourHeight, onLongPressEmptySlot]
     );
 
+    const clearWebLongPress = useCallback(() => {
+      if (webLongPressTimerRef.current) {
+        clearTimeout(webLongPressTimerRef.current);
+        webLongPressTimerRef.current = null;
+      }
+      webLongPressStartRef.current = null;
+    }, []);
+
+    useEffect(() => clearWebLongPress, [clearWebLongPress]);
+
     const emptyLongPressGesture = useMemo(
       () =>
         Gesture.LongPress()
@@ -936,6 +1011,322 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
     const showNowLine = selectedDateKey === todayKey;
     const nowTopPx = TIMELINE_TOP_PADDING + (nowMinutes / 60) * hourHeight;
     const gridTotalHeight = TIMELINE_TOP_PADDING + 24 * hourHeight + 24;
+
+    const hoursLayerView = (
+      <View
+        ref={hoursLayerRef}
+        style={[
+          styles.hoursBackgroundLayer,
+          { height: gridTotalHeight },
+        ]}
+        onTouchStart={
+          Platform.OS === 'web'
+            ? (e) => {
+                const touches =
+                  (
+                    e as unknown as {
+                      touches?: ArrayLike<{ clientX: number; clientY: number }>;
+                    }
+                  ).touches ??
+                  (
+                    e.nativeEvent as unknown as {
+                      touches?: ArrayLike<{ clientX: number; clientY: number }>;
+                    }
+                  )?.touches;
+                if (!touches || touches.length !== 1) {
+                  clearWebLongPress();
+                  return;
+                }
+                const touch = touches[0];
+                const rect = (
+                  hoursLayerRef.current as unknown as {
+                    getBoundingClientRect?: () => { top: number };
+                  } | null
+                )?.getBoundingClientRect?.();
+                if (!touch || !rect) return;
+                const localY = touch.clientY - rect.top;
+                clearWebLongPress();
+                webLongPressStartRef.current = {
+                  x: touch.clientX,
+                  y: touch.clientY,
+                };
+                webLongPressTimerRef.current = setTimeout(() => {
+                  webLongPressTimerRef.current = null;
+                  webLongPressStartRef.current = null;
+                  handleEmptySlotLongPress(localY);
+                }, 420);
+              }
+            : undefined
+        }
+        onTouchMove={
+          Platform.OS === 'web'
+            ? (e) => {
+                const start = webLongPressStartRef.current;
+                if (!start) return;
+                const touches =
+                  (
+                    e as unknown as {
+                      touches?: ArrayLike<{ clientX: number; clientY: number }>;
+                    }
+                  ).touches ??
+                  (
+                    e.nativeEvent as unknown as {
+                      touches?: ArrayLike<{ clientX: number; clientY: number }>;
+                    }
+                  )?.touches;
+                const touch = touches?.[0];
+                if (!touch) {
+                  clearWebLongPress();
+                  return;
+                }
+                const dx = touch.clientX - start.x;
+                const dy = touch.clientY - start.y;
+                if (dx * dx + dy * dy > 100) {
+                  clearWebLongPress();
+                }
+              }
+            : undefined
+        }
+        onTouchEnd={Platform.OS === 'web' ? clearWebLongPress : undefined}
+        onTouchCancel={Platform.OS === 'web' ? clearWebLongPress : undefined}
+        // @ts-expect-error -- soporte doble clic en Web para crear evento en la hora
+        onDoubleClick={
+          Platform.OS === 'web'
+            ? (ev: { nativeEvent?: { clientY?: number; offsetY?: number } }) => {
+                const clientY = ev?.nativeEvent?.clientY;
+                const rect = (
+                  hoursLayerRef.current as unknown as {
+                    getBoundingClientRect?: () => { top: number };
+                  } | null
+                )?.getBoundingClientRect?.();
+                const localY =
+                  typeof clientY === 'number' && rect
+                    ? clientY - rect.top
+                    : ev?.nativeEvent?.offsetY;
+                if (typeof localY === 'number') {
+                  handleEmptySlotLongPress(localY);
+                }
+              }
+            : undefined
+        }
+      >
+        {HOURS.map((hour) => {
+          const top = TIMELINE_TOP_PADDING + hour * hourHeight;
+          return (
+            <View
+              key={hour}
+              style={[
+                styles.hourRow,
+                { top, height: hourHeight },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.hourLabel,
+                  { color: theme.textMuted },
+                ]}
+              >
+                {String(hour).padStart(2, '0')}:00
+              </Text>
+              <View
+                style={[
+                  styles.hourDividerLine,
+                  { backgroundColor: theme.divider },
+                ]}
+              />
+              <View
+                style={[
+                  styles.halfHourLine,
+                  {
+                    top: hourHeight / 2,
+                    backgroundColor: theme.divider,
+                  },
+                ]}
+              />
+            </View>
+          );
+        })}
+      </View>
+    );
+
+    const timelineScrollView = (
+      <ScrollView
+        ref={scrollViewRef}
+        style={styles.timelineScroll}
+        scrollEnabled={isScrollEnabled}
+        nestedScrollEnabled
+        onScroll={(e) => {
+          scrollOffsetRef.current = e.nativeEvent.contentOffset.y;
+          clearWebLongPress();
+        }}
+        scrollEventThrottle={16}
+        showsVerticalScrollIndicator={Platform.OS === 'web'}
+        contentContainerStyle={{
+          paddingBottom: bottomContentPadding,
+        }}
+      >
+        <View style={[styles.timelineGrid, { height: gridTotalHeight }]}>
+          {/* Fondo de horas + Toque largo en hueco vacío */}
+          {Platform.OS === 'web' ? (
+            hoursLayerView
+          ) : (
+            <GestureDetector gesture={emptyLongPressGesture}>
+              {hoursLayerView}
+            </GestureDetector>
+          )}
+
+          {/* Área de tarjetas (Bloques + Recordatorios + Hábitos) */}
+          <View style={styles.eventsColumn} pointerEvents="box-none">
+            {/* Capa 1: Bloques de Eventos y Turnos */}
+            {timedBlocks.map((block) => {
+              const pos = unifiedLayout.get(`block:${block.id}`) ?? {
+                columnIndex: 0,
+                columnCount: 1,
+              };
+              return (
+                <TimelineBlockItem
+                  key={
+                    block.isOvernightContinuation
+                      ? `${block.id}-cont`
+                      : block.id
+                  }
+                  block={block}
+                  hourHeight={hourHeight}
+                  columnIndex={pos.columnIndex}
+                  columnCount={pos.columnCount}
+                  disableDragGestures={isTouchWeb}
+                  onInteractionChange={(interacting) =>
+                    setIsScrollEnabled(!interacting)
+                  }
+                  onPressBlock={onPressBlock}
+                  onMoveBlock={onMoveBlock}
+                  onResizeBlock={onResizeBlock}
+                  onToggleLinkedTask={onToggleReminderComplete}
+                />
+              );
+            })}
+
+            {/* Capa 2: Recordatorios proyectados en su hora exacta */}
+            {timedReminders.map((task) => {
+              if (!task.reminderAt) return null;
+              const d = new Date(task.reminderAt);
+              const startMinutes = d.getHours() * 60 + d.getMinutes();
+              const pos = unifiedLayout.get(`rem:${task.id}`) ?? {
+                columnIndex: 0,
+                columnCount: 1,
+              };
+              return (
+                <TimelineReminderItem
+                  key={`rem-${task.id}`}
+                  task={task}
+                  startMinutes={startMinutes}
+                  hourHeight={hourHeight}
+                  columnIndex={pos.columnIndex}
+                  columnCount={pos.columnCount}
+                  disableDragGestures={isTouchWeb}
+                  onInteractionChange={(interacting) =>
+                    setIsScrollEnabled(!interacting)
+                  }
+                  onToggleComplete={onToggleReminderComplete}
+                  onMoveReminder={onMoveReminder}
+                  onOpenSnooze={onOpenSnooze}
+                />
+              );
+            })}
+
+            {/* Capa 3: Hábitos anclados en su franja horaria */}
+            {anchoredHabits.map((item) => {
+              const pos = unifiedLayout.get(`hab:${item.habit.id}`) ?? {
+                columnIndex: 0,
+                columnCount: 1,
+              };
+              return (
+                <TimelineHabitItem
+                  key={`hab-${item.habit.id}`}
+                  item={item}
+                  hourHeight={hourHeight}
+                  columnIndex={pos.columnIndex}
+                  columnCount={pos.columnCount}
+                  onToggleHabit={onToggleHabit}
+                />
+              );
+            })}
+
+            {/* Preview de Drop desde la bandeja "Sin Programar" */}
+            {externalDropPreview ? (
+              <View
+                pointerEvents="none"
+                style={[
+                  styles.dropPreviewBox,
+                  {
+                    top:
+                      TIMELINE_TOP_PADDING +
+                      (externalDropPreview.startMinutes / 60) * hourHeight,
+                    height: Math.max(
+                      40,
+                      (externalDropPreview.durationMinutes / 60) * hourHeight
+                    ),
+                    backgroundColor: CALENDAR_COLORS.coralSoft,
+                    borderColor: CALENDAR_COLORS.coral,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.dropPreviewTitle,
+                    { color: CALENDAR_COLORS.coral },
+                  ]}
+                  numberOfLines={1}
+                >
+                  {minutesToTime(externalDropPreview.startMinutes)} ·{' '}
+                  {externalDropPreview.title}
+                </Text>
+              </View>
+            ) : null}
+          </View>
+
+          {/* Indicador "Ahora" en Vivo */}
+          {showNowLine ? (
+            <View
+              pointerEvents="none"
+              style={[styles.nowIndicatorRow, { top: nowTopPx - 8 }]}
+            >
+              <View
+                style={[
+                  styles.nowTimeChip,
+                  { backgroundColor: CALENDAR_COLORS.coral },
+                ]}
+              >
+                <Text style={styles.nowTimeText}>
+                  {minutesToTime(nowMinutes)}
+                </Text>
+              </View>
+              <View style={styles.nowDotWrapper}>
+                <Animated.View
+                  style={[
+                    styles.nowDotHalo,
+                    { backgroundColor: CALENDAR_COLORS.coral },
+                    nowHaloStyle,
+                  ]}
+                />
+                <View
+                  style={[
+                    styles.nowDotCore,
+                    { backgroundColor: CALENDAR_COLORS.coral },
+                  ]}
+                />
+              </View>
+              <View
+                style={[
+                  styles.nowHorizontalLine,
+                  { backgroundColor: CALENDAR_COLORS.coral },
+                ]}
+              />
+            </View>
+          ) : null}
+        </View>
+      </ScrollView>
+    );
 
     return (
       <View style={styles.container}>
@@ -1144,231 +1535,13 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
           onLayout={refreshViewportMeasure}
           style={styles.timelineViewport}
         >
-          <GestureDetector gesture={pinchGesture}>
-            <ScrollView
-              ref={scrollViewRef}
-              scrollEnabled={isScrollEnabled}
-              onScroll={(e) => {
-                scrollOffsetRef.current = e.nativeEvent.contentOffset.y;
-              }}
-              scrollEventThrottle={16}
-              showsVerticalScrollIndicator={false}
-              contentContainerStyle={{
-                paddingBottom: bottomContentPadding,
-              }}
-            >
-              <View
-                style={[styles.timelineGrid, { height: gridTotalHeight }]}
-              >
-                {/* Fondo de horas + Toque largo en hueco vacío */}
-                <GestureDetector gesture={emptyLongPressGesture}>
-                  <View
-                    style={[
-                      styles.hoursBackgroundLayer,
-                      { height: gridTotalHeight },
-                    ]}
-                    // @ts-expect-error -- soporte doble clic en Web para crear evento en la hora
-                    onDoubleClick={
-                      Platform.OS === 'web'
-                        ? (ev: { nativeEvent?: { offsetY?: number } }) => {
-                            const offsetY = ev?.nativeEvent?.offsetY;
-                            if (typeof offsetY === 'number') {
-                              handleEmptySlotLongPress(offsetY);
-                            }
-                          }
-                        : undefined
-                    }
-                  >
-                    {HOURS.map((hour) => {
-                      const top = TIMELINE_TOP_PADDING + hour * hourHeight;
-                      return (
-                        <View
-                          key={hour}
-                          style={[
-                            styles.hourRow,
-                            { top, height: hourHeight },
-                          ]}
-                        >
-                          <Text
-                            style={[
-                              styles.hourLabel,
-                              { color: theme.textMuted },
-                            ]}
-                          >
-                            {String(hour).padStart(2, '0')}:00
-                          </Text>
-                          <View
-                            style={[
-                              styles.hourDividerLine,
-                              { backgroundColor: theme.divider },
-                            ]}
-                          />
-                          <View
-                            style={[
-                              styles.halfHourLine,
-                              {
-                                top: hourHeight / 2,
-                                backgroundColor: theme.divider,
-                              },
-                            ]}
-                          />
-                        </View>
-                      );
-                    })}
-                  </View>
-                </GestureDetector>
-
-                {/* Área de tarjetas (Bloques + Recordatorios + Hábitos) */}
-                <View style={styles.eventsColumn} pointerEvents="box-none">
-                  {/* Capa 1: Bloques de Eventos y Turnos */}
-                  {timedBlocks.map((block) => {
-                    const pos = unifiedLayout.get(`block:${block.id}`) ?? {
-                      columnIndex: 0,
-                      columnCount: 1,
-                    };
-                    return (
-                      <TimelineBlockItem
-                        key={
-                          block.isOvernightContinuation
-                            ? `${block.id}-cont`
-                            : block.id
-                        }
-                        block={block}
-                        hourHeight={hourHeight}
-                        columnIndex={pos.columnIndex}
-                        columnCount={pos.columnCount}
-                        onInteractionChange={(interacting) =>
-                          setIsScrollEnabled(!interacting)
-                        }
-                        onPressBlock={onPressBlock}
-                        onMoveBlock={onMoveBlock}
-                        onResizeBlock={onResizeBlock}
-                        onToggleLinkedTask={onToggleReminderComplete}
-                      />
-                    );
-                  })}
-
-                  {/* Capa 2: Recordatorios proyectados en su hora exacta */}
-                  {timedReminders.map((task) => {
-                    if (!task.reminderAt) return null;
-                    const d = new Date(task.reminderAt);
-                    const startMinutes = d.getHours() * 60 + d.getMinutes();
-                    const pos = unifiedLayout.get(`rem:${task.id}`) ?? {
-                      columnIndex: 0,
-                      columnCount: 1,
-                    };
-                    return (
-                      <TimelineReminderItem
-                        key={`rem-${task.id}`}
-                        task={task}
-                        startMinutes={startMinutes}
-                        hourHeight={hourHeight}
-                        columnIndex={pos.columnIndex}
-                        columnCount={pos.columnCount}
-                        onInteractionChange={(interacting) =>
-                          setIsScrollEnabled(!interacting)
-                        }
-                        onToggleComplete={onToggleReminderComplete}
-                        onMoveReminder={onMoveReminder}
-                        onOpenSnooze={onOpenSnooze}
-                      />
-                    );
-                  })}
-
-                  {/* Capa 3: Hábitos anclados en su franja horaria */}
-                  {anchoredHabits.map((item) => {
-                    const pos = unifiedLayout.get(`hab:${item.habit.id}`) ?? {
-                      columnIndex: 0,
-                      columnCount: 1,
-                    };
-                    return (
-                      <TimelineHabitItem
-                        key={`hab-${item.habit.id}`}
-                        item={item}
-                        hourHeight={hourHeight}
-                        columnIndex={pos.columnIndex}
-                        columnCount={pos.columnCount}
-                        onToggleHabit={onToggleHabit}
-                      />
-                    );
-                  })}
-
-                  {/* Preview de Drop desde la bandeja "Sin Programar" */}
-                  {externalDropPreview ? (
-                    <View
-                      pointerEvents="none"
-                      style={[
-                        styles.dropPreviewBox,
-                        {
-                          top:
-                            TIMELINE_TOP_PADDING +
-                            (externalDropPreview.startMinutes / 60) * hourHeight,
-                          height: Math.max(
-                            40,
-                            (externalDropPreview.durationMinutes / 60) *
-                              hourHeight
-                          ),
-                          backgroundColor: CALENDAR_COLORS.coralSoft,
-                          borderColor: CALENDAR_COLORS.coral,
-                        },
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.dropPreviewTitle,
-                          { color: CALENDAR_COLORS.coral },
-                        ]}
-                        numberOfLines={1}
-                      >
-                        {minutesToTime(externalDropPreview.startMinutes)} ·{' '}
-                        {externalDropPreview.title}
-                      </Text>
-                    </View>
-                  ) : null}
-                </View>
-
-                {/* Indicador "Ahora" en Vivo */}
-                {showNowLine ? (
-                  <View
-                    pointerEvents="none"
-                    style={[styles.nowIndicatorRow, { top: nowTopPx - 8 }]}
-                  >
-                    <View
-                      style={[
-                        styles.nowTimeChip,
-                        { backgroundColor: CALENDAR_COLORS.coral },
-                      ]}
-                    >
-                      <Text style={styles.nowTimeText}>
-                        {minutesToTime(nowMinutes)}
-                      </Text>
-                    </View>
-                    <View style={styles.nowDotWrapper}>
-                      <Animated.View
-                        style={[
-                          styles.nowDotHalo,
-                          { backgroundColor: CALENDAR_COLORS.coral },
-                          nowHaloStyle,
-                        ]}
-                      />
-                      <View
-                        style={[
-                          styles.nowDotCore,
-                          { backgroundColor: CALENDAR_COLORS.coral },
-                        ]}
-                      />
-                    </View>
-                    <View
-                      style={[
-                        styles.nowHorizontalLine,
-                        { backgroundColor: CALENDAR_COLORS.coral },
-                      ]}
-                    />
-                  </View>
-                ) : null}
-              </View>
-            </ScrollView>
-          </GestureDetector>
+          {Platform.OS === 'web' ? (
+            timelineScrollView
+          ) : (
+            <GestureDetector gesture={pinchGesture}>
+              {timelineScrollView}
+            </GestureDetector>
+          )}
         </View>
       </View>
     );
@@ -1380,6 +1553,7 @@ TimelineCanvas.displayName = 'TimelineCanvas';
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+    minHeight: 0,
     gap: 8,
   },
   liveBarCard: {
@@ -1507,7 +1681,20 @@ const styles = StyleSheet.create({
   },
   timelineViewport: {
     flex: 1,
-    minHeight: 320,
+    minHeight: 0,
+    overflow: 'hidden',
+  },
+  timelineScroll: {
+    flex: 1,
+    minHeight: 0,
+    ...(Platform.OS === 'web'
+      ? ({
+          overflowY: 'auto',
+          WebkitOverflowScrolling: 'touch',
+          touchAction: 'pan-y',
+          overscrollBehaviorY: 'contain',
+        } as unknown as ViewStyle)
+      : null),
   },
   timelineGrid: {
     position: 'relative',

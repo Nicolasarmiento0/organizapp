@@ -1,23 +1,31 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import type { NotePageRecord } from '@organiza/shared/schema';
 import {
   Folder,
   RotateCcw,
+  Search,
   Trash2,
   X,
 } from '../../components/icons';
 import { radii, shadows, spacing, typography } from '../../theme/tokens';
 import { useTheme } from '../../theme/ThemeContext';
 import { LiquidGlassCard } from '../../components/glass/LiquidGlassCard';
-import { NOTE_ICON_OPTIONS, resolveNoteIcon } from './noteIcons';
+import {
+  NOTE_ICON_CATEGORIES,
+  NOTE_ICON_OPTIONS,
+  resolveNoteIcon,
+  type NoteIconCategory,
+} from './noteIcons';
 import {
   buildNoteTree,
   flattenNoteTree,
@@ -32,6 +40,14 @@ export interface NoteIconPickerModalProps {
   onClose: () => void;
 }
 
+function normalizeIconSearch(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
 export const NoteIconPickerModal: React.FC<NoteIconPickerModalProps> = ({
   visible,
   currentIcon,
@@ -39,6 +55,30 @@ export const NoteIconPickerModal: React.FC<NoteIconPickerModalProps> = ({
   onClose,
 }) => {
   const { theme } = useTheme();
+  const [query, setQuery] = useState('');
+  const [category, setCategory] = useState<'all' | NoteIconCategory>('all');
+
+  useEffect(() => {
+    if (visible) {
+      setQuery('');
+      setCategory('all');
+    }
+  }, [visible]);
+
+  const filteredIcons = useMemo(() => {
+    const normalizedQuery = normalizeIconSearch(query);
+    return NOTE_ICON_OPTIONS.filter((opt) => {
+      if (category !== 'all' && opt.category !== category) {
+        return false;
+      }
+      if (!normalizedQuery) return true;
+      if (normalizeIconSearch(opt.label).includes(normalizedQuery)) return true;
+      if (normalizeIconSearch(opt.name).includes(normalizedQuery)) return true;
+      return opt.keywords.some((kw) =>
+        normalizeIconSearch(kw).includes(normalizedQuery)
+      );
+    });
+  }, [category, query]);
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
@@ -54,19 +94,51 @@ export const NoteIconPickerModal: React.FC<NoteIconPickerModalProps> = ({
               </Pressable>
             </View>
 
-            <View style={styles.iconGrid}>
-              {NOTE_ICON_OPTIONS.map((opt) => {
-                const IconComp = opt.icon;
-                const active = opt.name === currentIcon;
+            <View
+              style={[
+                styles.searchBox,
+                {
+                  backgroundColor: theme.inputBg,
+                  borderColor: theme.glassBorder,
+                },
+              ]}
+            >
+              <Search size={15} color={theme.textMuted} strokeWidth={2} />
+              <TextInput
+                value={query}
+                onChangeText={setQuery}
+                placeholder="Buscar icono (ej. avión, finanzas...)"
+                placeholderTextColor={theme.textMuted}
+                style={[styles.searchInput, { color: theme.textPrimary }]}
+                autoCorrect={false}
+                autoCapitalize="none"
+                returnKeyType="search"
+              />
+              {query.length > 0 ? (
+                <Pressable
+                  onPress={() => setQuery('')}
+                  hitSlop={8}
+                  accessibilityLabel="Limpiar búsqueda de iconos"
+                >
+                  <X size={14} color={theme.textMuted} strokeWidth={2} />
+                </Pressable>
+              ) : null}
+            </View>
+
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={styles.categoryStrip}
+              contentContainerStyle={styles.categoryContent}
+            >
+              {NOTE_ICON_CATEGORIES.map((cat) => {
+                const active = category === cat.id;
                 return (
                   <Pressable
-                    key={opt.name}
-                    onPress={() => {
-                      onSelectIcon(opt.name);
-                      onClose();
-                    }}
+                    key={cat.id}
+                    onPress={() => setCategory(cat.id)}
                     style={[
-                      styles.iconTile,
+                      styles.categoryPill,
                       {
                         backgroundColor: active
                           ? theme.accentPrimarySoft
@@ -77,27 +149,78 @@ export const NoteIconPickerModal: React.FC<NoteIconPickerModalProps> = ({
                       },
                     ]}
                   >
-                    <IconComp
-                      size={20}
-                      color={active ? theme.accentPrimaryLink : theme.textPrimary}
-                    />
                     <Text
                       style={[
-                        styles.iconLabel,
+                        styles.categoryPillText,
                         {
                           color: active
                             ? theme.accentPrimaryLink
                             : theme.textSecondary,
                         },
                       ]}
-                      numberOfLines={1}
                     >
-                      {opt.label}
+                      {cat.label}
                     </Text>
                   </Pressable>
                 );
               })}
-            </View>
+            </ScrollView>
+
+            <ScrollView
+              style={styles.iconGridScroll}
+              contentContainerStyle={styles.iconGrid}
+              showsVerticalScrollIndicator={Platform.OS === 'web'}
+              keyboardShouldPersistTaps="handled"
+            >
+              {filteredIcons.length === 0 ? (
+                <Text style={[styles.emptyIconsText, { color: theme.textMuted }]}>
+                  No hay iconos que coincidan con "{query.trim()}".
+                </Text>
+              ) : (
+                filteredIcons.map((opt) => {
+                  const IconComp = opt.icon;
+                  const active = opt.name === currentIcon;
+                  return (
+                    <Pressable
+                      key={opt.name}
+                      onPress={() => {
+                        onSelectIcon(opt.name);
+                        onClose();
+                      }}
+                      style={[
+                        styles.iconTile,
+                        {
+                          backgroundColor: active
+                            ? theme.accentPrimarySoft
+                            : theme.cardElevated,
+                          borderColor: active
+                            ? theme.accentPrimaryBorder
+                            : theme.glassBorder,
+                        },
+                      ]}
+                    >
+                      <IconComp
+                        size={20}
+                        color={active ? theme.accentPrimaryLink : theme.textPrimary}
+                      />
+                      <Text
+                        style={[
+                          styles.iconLabel,
+                          {
+                            color: active
+                              ? theme.accentPrimaryLink
+                              : theme.textSecondary,
+                          },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {opt.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })
+              )}
+            </ScrollView>
           </LiquidGlassCard>
         </Pressable>
       </Pressable>
@@ -386,13 +509,50 @@ const styles = StyleSheet.create({
     fontSize: 12,
     marginTop: 1,
   },
+  searchBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 11,
+    paddingVertical: Platform.OS === 'ios' ? 9 : 6,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    marginBottom: spacing.sm,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: 13,
+    paddingVertical: 2,
+  },
+  categoryStrip: {
+    flexGrow: 0,
+    marginBottom: spacing.sm,
+  },
+  categoryContent: {
+    gap: 6,
+    paddingRight: 4,
+  },
+  categoryPill: {
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: radii.pill,
+    borderWidth: 1,
+  },
+  categoryPillText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  iconGridScroll: {
+    maxHeight: 330,
+  },
   iconGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: spacing.xs,
+    paddingBottom: 2,
   },
   iconTile: {
-    width: '23.4%',
+    width: '23.2%',
     paddingVertical: 11,
     paddingHorizontal: 6,
     borderRadius: radii.md,
@@ -403,6 +563,12 @@ const styles = StyleSheet.create({
   iconLabel: {
     fontSize: 10,
     fontWeight: '600',
+  },
+  emptyIconsText: {
+    width: '100%',
+    textAlign: 'center',
+    fontSize: 13,
+    paddingVertical: spacing.lg,
   },
   listScroll: {
     maxHeight: 340,

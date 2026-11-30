@@ -484,9 +484,11 @@ export default function CalendarScheduleScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
+    minHeight: 0,
   },
   stageContainer: {
     flex: 1,
+    minHeight: 0,
     width: '100%',
     maxWidth: 960,
     alignSelf: 'center',
