@@ -44,6 +44,7 @@ import {
   AccountSheetProvider,
   useAccountSheet,
 } from '../../src/components/auth/AccountSheet';
+import { BadgeCelebrationHost } from '../../src/features/habits';
 import {
   authClient,
   getUserInitials,
@@ -371,6 +372,7 @@ function TabsShellContent() {
         userId={activeUserId}
         initialMode={initialMode}
       />
+      <BadgeCelebrationHost />
     </View>
   );
 }

@@ -71,7 +71,7 @@ const SMART_LIST_HEADERS: Record<
   { title: string; emptyText: string }
 > = {
   today: {
-    title: 'Hoy y Vencidos',
+    title: 'Para hoy',
     emptyText: 'No tienes recordatorios pendientes para hoy.',
   },
   scheduled: {

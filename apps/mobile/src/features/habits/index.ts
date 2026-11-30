@@ -39,12 +39,31 @@ export {
 } from './HabitHeatmapConsole';
 export { HabitKpiGrid, type HabitKpiGridProps } from './HabitKpiGrid';
 export {
+  BADGE_TIER_META,
   computeHabitBadges,
   type HabitBadgeIconName,
   type HabitBadgeCategory,
+  type HabitBadgeTier,
+  type HabitBadgeTierMeta,
   type HabitBadgeProgress,
   type BadgesSummary,
 } from './badgesEngine';
+export { BADGE_3D_ASSETS, resolveBadgeAsset } from './badgeAssets';
+export {
+  AnimatedBadgeMedallion,
+  type AnimatedBadgeMedallionProps,
+} from './AnimatedBadgeMedallion';
+export {
+  captureUnlockedBadgeIds,
+  celebrateAfterHabitLogSave,
+  fireWebConfetti,
+  replayBadgeCelebration,
+  subscribeBadgeCelebrations,
+  triggerStreakHaptic,
+  type BadgeCelebrationEvent,
+  type BadgeCelebrationKind,
+} from './badgeCelebration';
+export { BadgeCelebrationHost } from './BadgeUnlockModal';
 export {
   HabitBadgesPanel,
   resolveBadgeIcon,

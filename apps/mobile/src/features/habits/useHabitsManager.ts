@@ -28,6 +28,10 @@ import {
   type HabitWeeklyProgress,
   type RestShieldStats,
 } from './streakEngine';
+import {
+  captureUnlockedBadgeIds,
+  celebrateAfterHabitLogSave,
+} from './badgeCelebration';
 
 export interface EnrichedHabitItem extends HabitRecord {
   scheduledDaysList: number[];
@@ -298,6 +302,7 @@ export function useHabitsManager(userId = '') {
         !existingLog ||
         Boolean(existingLog.deletedAt) ||
         (!existingLog.isCompleted && existingLog.status !== 'completed');
+      const beforeUnlockedIds = captureUnlockedBadgeIds(todayKey);
 
       localStore.upsertHabitLog({
         id: logId,
@@ -313,6 +318,7 @@ export function useHabitsManager(userId = '') {
       });
 
       recalculateAndPersistHabitStreak(habitId, todayKey);
+      celebrateAfterHabitLogSave(todayKey, beforeUnlockedIds, willComplete);
       notifyDatabaseChanged();
       triggerBackgroundSync();
     },
@@ -328,11 +334,17 @@ export function useHabitsManager(userId = '') {
       const existingLog = localStore.getHabitLogById(logId);
       const currentCount =
         existingLog && !existingLog.deletedAt ? existingLog.completedCount : 0;
+      const wasCompleted = Boolean(
+        existingLog &&
+          !existingLog.deletedAt &&
+          (existingLog.isCompleted || existingLog.status === 'completed')
+      );
       const nextCount = Math.max(0, currentCount + delta);
       const isCompleted = nextCount >= Math.max(1, habit.targetPerDay);
       const now = nextMonotonicTimestamp(
         Math.max(habit.updatedAt, existingLog?.updatedAt ?? 0)
       );
+      const beforeUnlockedIds = captureUnlockedBadgeIds(todayKey);
 
       localStore.upsertHabitLog({
         id: logId,
@@ -348,6 +360,11 @@ export function useHabitsManager(userId = '') {
       });
 
       recalculateAndPersistHabitStreak(habitId, todayKey);
+      celebrateAfterHabitLogSave(
+        todayKey,
+        beforeUnlockedIds,
+        !wasCompleted && isCompleted
+      );
       notifyDatabaseChanged();
       triggerBackgroundSync();
     },
@@ -371,6 +388,8 @@ export function useHabitsManager(userId = '') {
         return;
       }
 
+      const beforeUnlockedIds = captureUnlockedBadgeIds(todayKey);
+
       localStore.upsertHabitLog({
         id: logId,
         habitId,
@@ -385,6 +404,9 @@ export function useHabitsManager(userId = '') {
       });
 
       recalculateAndPersistHabitStreak(habitId, todayKey);
+      if (!isCurrentlyShielded) {
+        celebrateAfterHabitLogSave(todayKey, beforeUnlockedIds, false);
+      }
       notifyDatabaseChanged();
       triggerBackgroundSync();
     },

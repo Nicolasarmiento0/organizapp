@@ -21,14 +21,17 @@ import {
   Zap,
   type AppIcon,
 } from '../../components/icons';
-import { iconMetrics, radii, spacing, typography } from '../../theme/tokens';
+import { radii, spacing, typography } from '../../theme/tokens';
 import { useTheme } from '../../theme/ThemeContext';
 import { LiquidGlassCard } from '../../components/glass/LiquidGlassCard';
-import type {
-  BadgesSummary,
-  HabitBadgeCategory,
-  HabitBadgeIconName,
-  HabitBadgeProgress,
+import { AnimatedBadgeMedallion } from './AnimatedBadgeMedallion';
+import { replayBadgeCelebration } from './badgeCelebration';
+import {
+  BADGE_TIER_META,
+  type BadgesSummary,
+  type HabitBadgeCategory,
+  type HabitBadgeIconName,
+  type HabitBadgeProgress,
 } from './badgesEngine';
 
 const BADGE_ICON_MAP: Record<HabitBadgeIconName, AppIcon> = {
@@ -67,6 +70,18 @@ export const HabitBadgesPanel: React.FC<HabitBadgesPanelProps> = ({
   const [selectedBadgeId, setSelectedBadgeId] = useState<string | null>(
     () => summary.nextBadge?.id ?? summary.badges[0]?.id ?? null
   );
+  const [tapBounceMap, setTapBounceMap] = useState<Record<string, number>>({});
+
+  const triggerBadgeReplay = (badge: HabitBadgeProgress) => {
+    setSelectedBadgeId(badge.id);
+    if (badge.unlocked) {
+      setTapBounceMap((prev) => ({
+        ...prev,
+        [badge.id]: (prev[badge.id] ?? 0) + 1,
+      }));
+      replayBadgeCelebration(badge);
+    }
+  };
 
   const filteredBadges = useMemo(() => {
     const pool =
@@ -183,14 +198,14 @@ export const HabitBadgesPanel: React.FC<HabitBadgesPanelProps> = ({
 
       {/* Grilla de Insignias */}
       <View style={styles.grid}>
-        {visibleBadges.map((badge) => {
-          const IconComp = resolveBadgeIcon(badge.icon);
+        {visibleBadges.map((badge, idx) => {
           const isSelected = inspectedBadge?.id === badge.id;
+          const tierMeta = BADGE_TIER_META[badge.tier];
 
           return (
             <Pressable
               key={badge.id}
-              onPress={() => setSelectedBadgeId(badge.id)}
+              onPress={() => triggerBadgeReplay(badge)}
               style={[
                 styles.badgeTile,
                 {
@@ -199,32 +214,17 @@ export const HabitBadgesPanel: React.FC<HabitBadgesPanelProps> = ({
                   borderColor: isSelected
                     ? theme.accentPrimary
                     : badge.unlocked
-                      ? theme.accentPrimaryBorder
+                      ? tierMeta.borderColor
                       : theme.glassBorder,
                 },
               ]}
             >
-              <View
-                style={[
-                  styles.medallion,
-                  {
-                    backgroundColor: badge.unlocked
-                      ? theme.accentPrimarySoft
-                      : theme.pillBg,
-                    borderColor: badge.unlocked
-                      ? theme.accentPrimaryBorder
-                      : theme.glassBorder,
-                  },
-                ]}
-              >
-                <IconComp
-                  size={18}
-                  color={
-                    badge.unlocked ? theme.accentPrimaryLink : theme.textMuted
-                  }
-                  strokeWidth={iconMetrics.strokeWidth}
-                />
-              </View>
+              <AnimatedBadgeMedallion
+                badge={badge}
+                size={50}
+                index={idx}
+                replayTick={tapBounceMap[badge.id] ?? 0}
+              />
 
               <Text
                 style={[
@@ -241,14 +241,24 @@ export const HabitBadgesPanel: React.FC<HabitBadgesPanelProps> = ({
               </Text>
 
               {badge.unlocked ? (
-                <Text
+                <View
                   style={[
-                    styles.unlockedTag,
-                    { color: theme.accentPrimaryLink },
+                    styles.tierMiniPill,
+                    {
+                      backgroundColor: tierMeta.surfaceTint,
+                      borderColor: tierMeta.borderColor,
+                    },
                   ]}
                 >
-                  Lograda
-                </Text>
+                  <Text
+                    style={[
+                      styles.unlockedTag,
+                      { color: theme.accentPrimaryLink },
+                    ]}
+                  >
+                    {tierMeta.label}
+                  </Text>
+                </View>
               ) : (
                 <View style={styles.miniProgressWrap}>
                   <View
@@ -307,41 +317,85 @@ export const HabitBadgesPanel: React.FC<HabitBadgesPanelProps> = ({
             styles.detailStrip,
             {
               backgroundColor: theme.cardElevated,
-              borderColor: theme.glassBorder,
+              borderColor: inspectedBadge.unlocked
+                ? BADGE_TIER_META[inspectedBadge.tier].borderColor
+                : theme.glassBorder,
             },
           ]}
         >
+          <Pressable
+            onPress={() => {
+              if (inspectedBadge.unlocked) {
+                triggerBadgeReplay(inspectedBadge);
+              }
+            }}
+            disabled={!inspectedBadge.unlocked}
+          >
+            <AnimatedBadgeMedallion
+              badge={inspectedBadge}
+              size={56}
+              replayTick={tapBounceMap[inspectedBadge.id] ?? 0}
+              showShimmer
+              enableFloat
+            />
+          </Pressable>
           <View style={styles.detailTextCol}>
-            <Text style={[styles.detailTitle, { color: theme.textPrimary }]}>
-              {inspectedBadge.title}
-            </Text>
+            <View style={styles.detailTitleRow}>
+              <Text style={[styles.detailTitle, { color: theme.textPrimary }]}>
+                {inspectedBadge.title}
+              </Text>
+              <Text
+                style={[
+                  styles.detailTierTag,
+                  { color: theme.accentPrimaryLink },
+                ]}
+              >
+                · {BADGE_TIER_META[inspectedBadge.tier].label}
+              </Text>
+            </View>
             <Text style={[styles.detailDesc, { color: theme.textSecondary }]}>
               {inspectedBadge.description}
             </Text>
           </View>
-          <View
-            style={[
-              styles.detailBadge,
-              {
-                backgroundColor: inspectedBadge.unlocked
-                  ? theme.accentPrimarySoft
-                  : theme.pillBg,
-              },
-            ]}
-          >
-            <Text
-              style={[
-                styles.detailBadgeText,
+          {inspectedBadge.unlocked ? (
+            <Pressable
+              onPress={() => triggerBadgeReplay(inspectedBadge)}
+              style={({ pressed }) => [
+                styles.detailBadge,
                 {
-                  color: inspectedBadge.unlocked
-                    ? theme.accentPrimaryLink
-                    : theme.textPrimary,
+                  backgroundColor: theme.accentPrimarySoft,
+                  borderWidth: 1,
+                  borderColor: BADGE_TIER_META[inspectedBadge.tier].borderColor,
                 },
+                pressed && { opacity: 0.8 },
               ]}
             >
-              {inspectedBadge.unlocked ? 'Desbloqueada' : inspectedBadge.progressLabel}
-            </Text>
-          </View>
+              <Text
+                style={[
+                  styles.detailBadgeText,
+                  { color: theme.accentPrimaryLink },
+                ]}
+              >
+                Ver animación
+              </Text>
+            </Pressable>
+          ) : (
+            <View
+              style={[
+                styles.detailBadge,
+                { backgroundColor: theme.pillBg },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.detailBadgeText,
+                  { color: theme.textPrimary },
+                ]}
+              >
+                {inspectedBadge.progressLabel}
+              </Text>
+            </View>
+          )}
         </View>
       ) : null}
     </LiquidGlassCard>
@@ -410,14 +464,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
   },
-  medallion: {
-    width: 38,
-    height: 38,
-    borderRadius: radii.squircle,
-    borderCurve: 'continuous',
+  tierMiniPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: radii.pill,
     borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   badgeTitle: {
     fontSize: 12,
@@ -425,7 +476,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   unlockedTag: {
-    fontSize: 11,
+    fontSize: 10,
     fontWeight: '700',
   },
   miniProgressWrap: {
@@ -472,8 +523,18 @@ const styles = StyleSheet.create({
     flex: 1,
     gap: 2,
   },
+  detailTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 4,
+  },
   detailTitle: {
     fontSize: 13,
+    fontWeight: '700',
+  },
+  detailTierTag: {
+    fontSize: 11,
     fontWeight: '700',
   },
   detailDesc: {

@@ -39,6 +39,10 @@ import {
   parseScheduledDays,
 } from '../habits/streakEngine';
 import {
+  captureUnlockedBadgeIds,
+  celebrateAfterHabitLogSave,
+} from '../habits/badgeCelebration';
+import {
   CALENDAR_COLORS,
   DEFAULT_SHIFT_PRESETS,
   computeRestPeriodsFromBlocks,
@@ -936,6 +940,7 @@ export function useCalendarSchedule(
           (existingLog.isCompleted || existingLog.status === 'completed')
       );
       const willComplete = !currentlyCompleted;
+      const beforeUnlockedIds = captureUnlockedBadgeIds(todayKey);
 
       localStore.upsertHabitLog({
         id: logId,
@@ -967,7 +972,11 @@ export function useCalendarSchedule(
         });
       }
 
-      triggerCalendarHaptic(willComplete ? 'success' : 'light');
+      if (willComplete) {
+        celebrateAfterHabitLogSave(todayKey, beforeUnlockedIds, true);
+      } else {
+        triggerCalendarHaptic('light');
+      }
       notifyDatabaseChanged();
       triggerBackgroundSync();
     },
