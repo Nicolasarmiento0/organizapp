@@ -17,10 +17,13 @@ import Animated, {
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import {
   Briefcase,
+  Calendar,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Layers,
+  LayoutGrid,
   Plus,
 } from '../../components/icons';
 import { LiquidGlassCard } from '../../components/glass/LiquidGlassCard';
@@ -46,9 +49,15 @@ import {
 } from './calendarUtils';
 import type { DayActivityDots } from './useCalendarSchedule';
 
+export type CalendarViewMode = 'dual' | 'month' | 'day';
+
 export interface CalendarHeaderStripProps {
   selectedDateKey: string;
   todayKey: string;
+  viewMode: CalendarViewMode;
+  canShowDual: boolean;
+  onChangeViewMode: (mode: CalendarViewMode) => void;
+  daySummaryText?: string;
   isMonthExpanded: boolean;
   onToggleMonthExpanded: (next?: boolean) => void;
   onSelectDate: (dateKey: string) => void;
@@ -65,6 +74,10 @@ const MONTH_SPRING = { damping: 19, stiffness: 230, mass: 0.78 };
 export const CalendarHeaderStrip: React.FC<CalendarHeaderStripProps> = ({
   selectedDateKey,
   todayKey,
+  viewMode,
+  canShowDual,
+  onChangeViewMode,
+  daySummaryText,
   isMonthExpanded,
   onToggleMonthExpanded,
   onSelectDate,
@@ -77,6 +90,9 @@ export const CalendarHeaderStrip: React.FC<CalendarHeaderStripProps> = ({
 }) => {
   const { theme } = useTheme();
   const { width: windowWidth } = useWindowDimensions();
+  const showDayControls = viewMode === 'day';
+  const showRibbon = showDayControls && !isMonthExpanded;
+  const isCompactBar = windowWidth < 700;
 
   const selectedDateObj = useMemo(
     () => dateKeyToLocalDate(selectedDateKey),
@@ -160,7 +176,11 @@ export const CalendarHeaderStrip: React.FC<CalendarHeaderStripProps> = ({
   );
 
   useEffect(() => {
-    if (isMonthExpanded) return;
+    if (!showRibbon) {
+      hasInitializedScrollRef.current = false;
+      scrollOffsetXRef.current = 0;
+      return;
+    }
     const idx = ribbonDays.findIndex((d) => d.dateKey === selectedDateKey);
     if (idx < 0) return;
 
@@ -182,7 +202,7 @@ export const CalendarHeaderStrip: React.FC<CalendarHeaderStripProps> = ({
       scrollToCenterDate(selectedDateKey, true);
     }
   }, [
-    isMonthExpanded,
+    showRibbon,
     peekPerSide,
     pillWidth,
     ribbonDays,
@@ -249,6 +269,7 @@ export const CalendarHeaderStrip: React.FC<CalendarHeaderStripProps> = ({
   const headerPullGesture = useMemo(
     () =>
       Gesture.Pan()
+        .enabled(showDayControls)
         .activeOffsetY([-12, 12])
         .failOffsetX([-20, 20])
         .onEnd((e) => {
@@ -260,7 +281,211 @@ export const CalendarHeaderStrip: React.FC<CalendarHeaderStripProps> = ({
             runOnJS(onToggleMonthExpanded)(false);
           }
         }),
-    [onToggleMonthExpanded]
+    [onToggleMonthExpanded, showDayControls]
+  );
+
+  const viewOptions = useMemo(
+    () =>
+      canShowDual
+        ? ([
+            { key: 'dual' as const, label: 'Dual', icon: LayoutGrid },
+            { key: 'month' as const, label: 'Mes', icon: Calendar },
+            { key: 'day' as const, label: 'Agenda', icon: Clock },
+          ] as const)
+        : ([
+            { key: 'day' as const, label: 'Agenda', icon: Clock },
+            { key: 'month' as const, label: 'Mes', icon: Calendar },
+          ] as const),
+    [canShowDual]
+  );
+
+  const viewModeBar = (
+    <View
+      style={[
+        styles.viewModeBar,
+        { backgroundColor: theme.inputBg, borderColor: theme.glassBorder },
+      ]}
+    >
+      {viewOptions.map((opt) => {
+        const active = viewMode === opt.key;
+        const OptIcon = opt.icon;
+        return (
+          <Pressable
+            key={opt.key}
+            onPress={() => {
+              triggerCalendarHaptic('selection');
+              onChangeViewMode(opt.key);
+            }}
+            style={[
+              styles.viewModeBtn,
+              active && { backgroundColor: CALENDAR_COLORS.coral },
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel={`Vista ${opt.label}`}
+            accessibilityState={{ selected: active }}
+          >
+            <OptIcon
+              size={12}
+              color={active ? '#FFFFFF' : theme.textSecondary}
+              strokeWidth={2}
+            />
+            <Text
+              style={[
+                styles.viewModeText,
+                { color: active ? '#FFFFFF' : theme.textSecondary },
+              ]}
+            >
+              {opt.label}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+
+  const titleNode = showDayControls ? (
+    <Pressable
+      onPress={() => {
+        triggerCalendarHaptic('light');
+        onToggleMonthExpanded();
+      }}
+      style={styles.monthTrigger}
+      hitSlop={8}
+    >
+      <View>
+        <View style={styles.monthTitleRow}>
+          <Text style={[styles.monthTitle, { color: theme.textPrimary }]}>
+            {formatMonthYearEs(visibleMonth.year, visibleMonth.month)}
+          </Text>
+          <Animated.View style={chevronAnimatedStyle}>
+            <ChevronDown
+              size={16}
+              color={theme.textSecondary}
+              strokeWidth={2.2}
+            />
+          </Animated.View>
+        </View>
+        <Text style={[styles.dateSubTitle, { color: theme.textSecondary }]}>
+          {formatDateHeadlineEs(selectedDateKey, todayKey)}
+        </Text>
+      </View>
+    </Pressable>
+  ) : (
+    <View style={styles.monthTrigger}>
+      <View>
+        <Text style={[styles.monthTitle, { color: theme.textPrimary }]}>
+          {formatDateHeadlineEs(selectedDateKey, todayKey)}
+        </Text>
+        <Text style={[styles.dateSubTitle, { color: theme.textSecondary }]}>
+          {daySummaryText || 'Calendario mensual'}
+        </Text>
+      </View>
+    </View>
+  );
+
+  const actionButtons = (
+    <>
+      {showDayControls && selectedDateKey !== todayKey ? (
+        <Pressable
+          onPress={handleJumpToday}
+          style={[
+            styles.pillBtn,
+            {
+              backgroundColor: CALENDAR_COLORS.coralSoft,
+              borderColor: CALENDAR_COLORS.coralBorder,
+            },
+          ]}
+        >
+          <Text
+            style={[
+              styles.pillBtnText,
+              { color: CALENDAR_COLORS.coral },
+            ]}
+          >
+            Hoy
+          </Text>
+        </Pressable>
+      ) : null}
+
+      <Pressable
+        onPress={onOpenShiftPainter}
+        style={[
+          styles.pillBtn,
+          {
+            backgroundColor: CALENDAR_COLORS.shiftPurpleSoft,
+            borderColor: CALENDAR_COLORS.shiftPurpleBorder,
+          },
+        ]}
+        accessibilityLabel="Bloque de trabajo 6x4 y plantillas"
+      >
+        <Briefcase
+          size={13}
+          color={CALENDAR_COLORS.shiftPurple}
+          strokeWidth={2}
+        />
+        <Text
+          style={[
+            styles.pillBtnText,
+            { color: CALENDAR_COLORS.shiftPurple },
+          ]}
+        >
+          Bloque 6×4
+        </Text>
+      </Pressable>
+
+      <Pressable
+        onPress={() => {
+          triggerCalendarHaptic('light');
+          onToggleTray();
+        }}
+        style={[
+          styles.pillBtn,
+          {
+            backgroundColor: isTrayOpen
+              ? CALENDAR_COLORS.reminderCoralSoft
+              : theme.pillBg,
+            borderColor: isTrayOpen
+              ? CALENDAR_COLORS.reminderCoralBorder
+              : theme.glassBorder,
+          },
+        ]}
+        accessibilityLabel="Pendientes sin programar"
+      >
+        <Layers
+          size={13}
+          color={
+            isTrayOpen || unscheduledCount > 0
+              ? CALENDAR_COLORS.reminderCoral
+              : theme.textSecondary
+          }
+          strokeWidth={2}
+        />
+        <Text
+          style={[
+            styles.pillBtnText,
+            {
+              color: isTrayOpen
+                ? CALENDAR_COLORS.reminderCoral
+                : theme.textPrimary,
+            },
+          ]}
+        >
+          Pendientes · {unscheduledCount}
+        </Text>
+      </Pressable>
+
+      <Pressable
+        onPress={onOpenNewEvent}
+        style={[
+          styles.addFabBtn,
+          isCompactBar && styles.addFabBtnCompactRight,
+          { backgroundColor: CALENDAR_COLORS.coral },
+        ]}
+        accessibilityLabel="Nuevo evento o bloque"
+      >
+        <Plus size={17} color="#FFFFFF" strokeWidth={2.4} />
+      </Pressable>
+    </>
   );
 
   return (
@@ -269,146 +494,36 @@ export const CalendarHeaderStrip: React.FC<CalendarHeaderStripProps> = ({
       intensity={76}
       noPadding
       style={styles.card}
-      contentStyle={styles.cardContent}
+      contentStyle={[
+        styles.cardContent,
+        !showDayControls && styles.cardContentCompact,
+      ]}
     >
       {/* Zona superior con gesto de arrastre vertical */}
       <GestureDetector gesture={headerPullGesture}>
         <View style={styles.topSection}>
-          <View style={styles.topRow}>
-            <Pressable
-              onPress={() => {
-                triggerCalendarHaptic('light');
-                onToggleMonthExpanded();
-              }}
-              style={styles.monthTrigger}
-              hitSlop={8}
-            >
-              <View>
-                <View style={styles.monthTitleRow}>
-                  <Text style={[styles.monthTitle, { color: theme.textPrimary }]}>
-                    {formatMonthYearEs(visibleMonth.year, visibleMonth.month)}
-                  </Text>
-                  <Animated.View style={chevronAnimatedStyle}>
-                    <ChevronDown
-                      size={16}
-                      color={theme.textSecondary}
-                      strokeWidth={2.2}
-                    />
-                  </Animated.View>
-                </View>
-                <Text style={[styles.dateSubTitle, { color: theme.textSecondary }]}>
-                  {formatDateHeadlineEs(selectedDateKey, todayKey)}
-                </Text>
+          {isCompactBar ? (
+            <>
+              <View style={styles.topRow}>
+                {titleNode}
+                {viewModeBar}
               </View>
-            </Pressable>
-
-            <View style={styles.actionsRow}>
-              {selectedDateKey !== todayKey ? (
-                <Pressable
-                  onPress={handleJumpToday}
-                  style={[
-                    styles.pillBtn,
-                    {
-                      backgroundColor: CALENDAR_COLORS.coralSoft,
-                      borderColor: CALENDAR_COLORS.coralBorder,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.pillBtnText,
-                      { color: CALENDAR_COLORS.coral },
-                    ]}
-                  >
-                    Hoy
-                  </Text>
-                </Pressable>
-              ) : null}
-
-              <Pressable
-                onPress={onOpenShiftPainter}
-                style={[
-                  styles.pillBtn,
-                  {
-                    backgroundColor: CALENDAR_COLORS.shiftPurpleSoft,
-                    borderColor: CALENDAR_COLORS.shiftPurpleBorder,
-                  },
-                ]}
-                accessibilityLabel="Bloque de trabajo 6x4 y plantillas"
-              >
-                <Briefcase
-                  size={13}
-                  color={CALENDAR_COLORS.shiftPurple}
-                  strokeWidth={2}
-                />
-                <Text
-                  style={[
-                    styles.pillBtnText,
-                    { color: CALENDAR_COLORS.shiftPurple },
-                  ]}
-                >
-                  Bloque 6×4
-                </Text>
-              </Pressable>
-
-              <Pressable
-                onPress={() => {
-                  triggerCalendarHaptic('light');
-                  onToggleTray();
-                }}
-                style={[
-                  styles.pillBtn,
-                  {
-                    backgroundColor: isTrayOpen
-                      ? CALENDAR_COLORS.reminderCoralSoft
-                      : theme.pillBg,
-                    borderColor: isTrayOpen
-                      ? CALENDAR_COLORS.reminderCoralBorder
-                      : theme.glassBorder,
-                  },
-                ]}
-                accessibilityLabel="Pendientes sin programar"
-              >
-                <Layers
-                  size={13}
-                  color={
-                    isTrayOpen || unscheduledCount > 0
-                      ? CALENDAR_COLORS.reminderCoral
-                      : theme.textSecondary
-                  }
-                  strokeWidth={2}
-                />
-                <Text
-                  style={[
-                    styles.pillBtnText,
-                    {
-                      color: isTrayOpen
-                        ? CALENDAR_COLORS.reminderCoral
-                        : theme.textPrimary,
-                    },
-                  ]}
-                >
-                  Pendientes · {unscheduledCount}
-                </Text>
-              </Pressable>
-
-              <Pressable
-                onPress={onOpenNewEvent}
-                style={[
-                  styles.addFabBtn,
-                  { backgroundColor: CALENDAR_COLORS.coral },
-                ]}
-                accessibilityLabel="Nuevo evento o bloque"
-              >
-                <Plus size={17} color="#FFFFFF" strokeWidth={2.4} />
-              </Pressable>
+              <View style={styles.actionsRowCompact}>{actionButtons}</View>
+            </>
+          ) : (
+            <View style={styles.topRow}>
+              {titleNode}
+              <View style={styles.actionsRow}>
+                {viewModeBar}
+                {actionButtons}
+              </View>
             </View>
-          </View>
+          )}
         </View>
       </GestureDetector>
 
       {/* Barra Deslizable Horizontal con 7 días al centro (WeekDayLensPill animado) */}
-      {!isMonthExpanded ? (
+      {showRibbon ? (
         <View style={styles.centeredRibbonOuter}>
           <Pressable
             onPress={() => shiftWeek(-1)}
@@ -537,10 +652,12 @@ export const CalendarHeaderStrip: React.FC<CalendarHeaderStripProps> = ({
       ) : null}
 
       {/* Vista Mensual Colapsable con Spring Physics */}
-      <Animated.View
-        style={[styles.monthCollapsible, monthAnimatedStyle]}
-        pointerEvents={isMonthExpanded ? 'auto' : 'none'}
-      >
+      {showDayControls ? (
+        <>
+          <Animated.View
+            style={[styles.monthCollapsible, monthAnimatedStyle]}
+            pointerEvents={isMonthExpanded ? 'auto' : 'none'}
+          >
         <View style={styles.monthNavRow}>
           <View style={styles.monthLegendRow}>
             <View style={styles.legendItem}>
@@ -719,6 +836,8 @@ export const CalendarHeaderStrip: React.FC<CalendarHeaderStripProps> = ({
           />
         </Pressable>
       </GestureDetector>
+        </>
+      ) : null}
     </LiquidGlassCard>
   );
 };
@@ -734,8 +853,11 @@ const styles = StyleSheet.create({
     paddingBottom: 6,
     gap: 8,
   },
+  cardContentCompact: {
+    paddingBottom: spacing.md,
+  },
   topSection: {
-    gap: 4,
+    gap: 8,
   },
   topRow: {
     flexDirection: 'row',
@@ -762,7 +884,34 @@ const styles = StyleSheet.create({
     marginTop: 1,
     ...typography.bodyMedium,
   },
+  viewModeBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: radii.pill,
+    borderWidth: 1,
+    height: 30,
+    padding: 2,
+    gap: 2,
+  },
+  viewModeBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    height: 24,
+    paddingHorizontal: 9,
+    borderRadius: radii.pill,
+  },
+  viewModeText: {
+    fontSize: 11,
+    ...typography.bodySemiBold,
+  },
   actionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexWrap: 'wrap',
+  },
+  actionsRowCompact: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
@@ -787,6 +936,9 @@ const styles = StyleSheet.create({
     borderRadius: 15,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  addFabBtnCompactRight: {
+    marginLeft: 'auto',
   },
   centeredRibbonOuter: {
     flexDirection: 'row',

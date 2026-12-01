@@ -5,6 +5,7 @@ import {
   StyleSheet,
   Text,
   View,
+  type StyleProp,
   type ViewStyle,
 } from 'react-native';
 import type { TaskRecord, WorkBlockRecord } from '@organiza/shared/schema';
@@ -196,14 +197,17 @@ export interface MiniCalendarBentoProps {
   calendarMonth: CalendarMonthRef;
   selectedDateKey: string;
   todayKey: string;
-  activeDaysInMonth: Set<string>;
+  activeDaysInMonth?: Set<string>;
   allWorkBlocks?: WorkBlockRecord[];
   tasks?: TaskRecord[];
   onSelectDate: (dateKey: string) => void;
   onPrevMonth: () => void;
   onNextMonth: () => void;
   onGoToday: () => void;
-  onOpenFullCalendar: () => void;
+  onOpenFullCalendar?: () => void;
+  openFullCalendarLabel?: string;
+  fillHeight?: boolean;
+  style?: StyleProp<ViewStyle>;
 }
 
 export const MiniCalendarBento: React.FC<MiniCalendarBentoProps> = ({
@@ -217,6 +221,9 @@ export const MiniCalendarBento: React.FC<MiniCalendarBentoProps> = ({
   onNextMonth,
   onGoToday,
   onOpenFullCalendar,
+  openFullCalendarLabel = 'Agenda',
+  fillHeight = true,
+  style,
 }) => {
   const { theme, isDark } = useTheme();
 
@@ -236,9 +243,13 @@ export const MiniCalendarBento: React.FC<MiniCalendarBentoProps> = ({
   const { blocksByDate, secondaryByDate } = useMemo(() => {
     const bMap = new Map<string, WorkBlockRecord[]>();
     const secMap = new Map<string, CellSecondaryItem[]>();
+    const linkedTaskKeys = new Set<string>();
 
     for (const blk of allWorkBlocks) {
       if (blk.deletedAt) continue;
+      if (blk.linkedTaskId) {
+        linkedTaskKeys.add(`${blk.dateKey}:${blk.linkedTaskId}`);
+      }
       const list = bMap.get(blk.dateKey);
       if (list) list.push(blk);
       else bMap.set(blk.dateKey, [blk]);
@@ -262,6 +273,7 @@ export const MiniCalendarBento: React.FC<MiniCalendarBentoProps> = ({
       if (t.deletedAt || t.isCompleted) continue;
       const effectiveKey = getTaskEffectiveDateKey(t);
       if (!effectiveKey) continue;
+      if (linkedTaskKeys.has(`${effectiveKey}:${t.id}`)) continue;
       const secList = secMap.get(effectiveKey) ?? [];
       secList.push({
         id: `task-${t.id}`,
@@ -280,9 +292,9 @@ export const MiniCalendarBento: React.FC<MiniCalendarBentoProps> = ({
   return (
     <LiquidGlassCard
       variant="tonal"
-      fillHeight
-      style={styles.card}
-      contentStyle={styles.content}
+      fillHeight={fillHeight}
+      style={[styles.card, style]}
+      contentStyle={fillHeight ? styles.content : styles.contentAuto}
     >
       {/* Header estilo macOS Calendar */}
       <View style={styles.headerRow}>
@@ -329,21 +341,23 @@ export const MiniCalendarBento: React.FC<MiniCalendarBentoProps> = ({
             </Pressable>
           </View>
 
-          <Pressable
-            onPress={onOpenFullCalendar}
-            style={[
-              styles.openBtn,
-              {
-                backgroundColor: CALENDAR_COLORS.coralSoft,
-                borderColor: CALENDAR_COLORS.coralBorder,
-              },
-            ]}
-          >
-            <Text style={[styles.openBtnText, { color: CALENDAR_COLORS.coral }]}>
-              Agenda
-            </Text>
-            <ArrowRight size={13} color={CALENDAR_COLORS.coral} strokeWidth={2.3} />
-          </Pressable>
+          {onOpenFullCalendar ? (
+            <Pressable
+              onPress={onOpenFullCalendar}
+              style={[
+                styles.openBtn,
+                {
+                  backgroundColor: CALENDAR_COLORS.coralSoft,
+                  borderColor: CALENDAR_COLORS.coralBorder,
+                },
+              ]}
+            >
+              <Text style={[styles.openBtnText, { color: CALENDAR_COLORS.coral }]}>
+                {openFullCalendarLabel}
+              </Text>
+              <ArrowRight size={13} color={CALENDAR_COLORS.coral} strokeWidth={2.3} />
+            </Pressable>
+          ) : null}
         </View>
       </View>
 
@@ -367,7 +381,7 @@ export const MiniCalendarBento: React.FC<MiniCalendarBentoProps> = ({
       {/* Grilla mensual amplia estilo Apple Calendar (6x7) */}
       <View
         style={[
-          styles.monthTable,
+          fillHeight ? styles.monthTable : styles.monthTableAuto,
           { borderColor: theme.divider, backgroundColor: theme.card },
         ]}
       >
@@ -378,7 +392,7 @@ export const MiniCalendarBento: React.FC<MiniCalendarBentoProps> = ({
             <View
               key={rowIdx}
               style={[
-                styles.weekRow,
+                fillHeight ? styles.weekRow : styles.weekRowAuto,
                 rowIdx < rows.length - 1 && {
                   borderBottomWidth: 1,
                   borderBottomColor: theme.divider,
@@ -573,6 +587,10 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
     padding: spacing.md,
   },
+  contentAuto: {
+    gap: spacing.sm,
+    padding: spacing.md,
+  },
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -632,6 +650,7 @@ const styles = StyleSheet.create({
   },
   weekHeaderLabel: {
     flex: 1,
+    minWidth: 0,
     textAlign: 'right',
     paddingRight: 6,
     fontSize: 11,
@@ -643,18 +662,30 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     overflow: 'hidden',
   },
+  monthTableAuto: {
+    borderRadius: radii.md,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
   weekRow: {
     flex: 1,
     minHeight: 74,
     flexDirection: 'row',
     position: 'relative',
   },
+  weekRowAuto: {
+    minHeight: 74,
+    flexDirection: 'row',
+    position: 'relative',
+  },
   dayCell: {
     flex: 1,
+    minWidth: 0,
+    overflow: 'hidden',
     paddingHorizontal: 3,
     paddingTop: 4,
     paddingBottom: 4,
-    justifyContent: 'space-between',
+    justifyContent: 'flex-start',
   },
   cellTopRow: {
     flexDirection: 'row',

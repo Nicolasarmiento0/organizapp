@@ -47,6 +47,7 @@ import {
   DEFAULT_SHIFT_PRESETS,
   computeRestPeriodsFromBlocks,
   dateKeyAndTimeToEpochMs,
+  dateKeyToLocalDate,
   formatDurationShort,
   minutesToTime,
   parseTimeToMinutes,
@@ -250,6 +251,13 @@ export function useCalendarSchedule(
 ) {
   const todayKey = getTodayDateKey();
   const [selectedDateKey, setSelectedDateKey] = useState(initialDateKey);
+  const [calendarMonth, setCalendarMonth] = useState<{
+    year: number;
+    month: number;
+  }>(() => {
+    const initial = dateKeyToLocalDate(initialDateKey);
+    return { year: initial.getFullYear(), month: initial.getMonth() };
+  });
   const [nowDate, setNowDate] = useState<Date>(() => new Date());
 
   const [allWorkBlocks, setAllWorkBlocks] = useState<WorkBlockRecord[]>(() =>
@@ -1360,12 +1368,47 @@ export function useCalendarSchedule(
     [nowMinutes, rescheduleReminderToSlot, todayKey]
   );
 
+  const handleSelectDateKey = useCallback((nextKey: string) => {
+    setSelectedDateKey(nextKey);
+    const dt = dateKeyToLocalDate(nextKey);
+    setCalendarMonth({ year: dt.getFullYear(), month: dt.getMonth() });
+  }, []);
+
+  const goToPrevMonth = useCallback(() => {
+    setCalendarMonth((prev) =>
+      prev.month === 0
+        ? { year: prev.year - 1, month: 11 }
+        : { year: prev.year, month: prev.month - 1 }
+    );
+  }, []);
+
+  const goToNextMonth = useCallback(() => {
+    setCalendarMonth((prev) =>
+      prev.month === 11
+        ? { year: prev.year + 1, month: 0 }
+        : { year: prev.year, month: prev.month + 1 }
+    );
+  }, []);
+
+  const goToToday = useCallback(() => {
+    const now = new Date();
+    const key = getTodayDateKey(now);
+    setSelectedDateKey(key);
+    setCalendarMonth({ year: now.getFullYear(), month: now.getMonth() });
+  }, []);
+
   return {
     todayKey,
     nowDate,
     nowMinutes,
     selectedDateKey,
-    setSelectedDateKey,
+    setSelectedDateKey: handleSelectDateKey,
+    calendarMonth,
+    goToPrevMonth,
+    goToNextMonth,
+    goToToday,
+    allWorkBlocks,
+    allTasks,
     blocks,
     allDayBlocks,
     timedBlocks,
