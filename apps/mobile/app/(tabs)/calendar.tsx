@@ -65,7 +65,7 @@ export default function CalendarScheduleScreen() {
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const isDesktop = width >= 860;
-  const canShowDual = width >= 1080;
+  const canShowDual = width >= 960;
 
   const { data: session } = authClient.useSession();
   const activeUserId = resolveActiveUserId(session?.user?.id);
@@ -114,20 +114,14 @@ export default function CalendarScheduleScreen() {
 
   const timelineRef = useRef<TimelineCanvasHandle>(null);
 
-  const [userViewMode, setUserViewMode] = useState<CalendarViewMode | null>(null);
+  const [viewMode, setViewMode] = useState<CalendarViewMode>('month');
   const effectiveViewMode: CalendarViewMode =
-    userViewMode === null
-      ? canShowDual
-        ? 'dual'
-        : 'day'
-      : userViewMode === 'dual' && !canShowDual
-        ? 'day'
-        : userViewMode;
+    viewMode === 'dual' && !canShowDual ? 'month' : viewMode;
 
   const [isMonthExpanded, setIsMonthExpanded] = useState(false);
 
   const handleChangeViewMode = useCallback((mode: CalendarViewMode) => {
-    setUserViewMode(mode);
+    setViewMode(mode);
     if (mode !== 'day') {
       setIsMonthExpanded(false);
     }

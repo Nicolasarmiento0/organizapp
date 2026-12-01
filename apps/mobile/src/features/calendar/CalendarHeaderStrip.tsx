@@ -288,13 +288,13 @@ export const CalendarHeaderStrip: React.FC<CalendarHeaderStripProps> = ({
     () =>
       canShowDual
         ? ([
-            { key: 'dual' as const, label: 'Dual', icon: LayoutGrid },
             { key: 'month' as const, label: 'Mes', icon: Calendar },
             { key: 'day' as const, label: 'Agenda', icon: Clock },
+            { key: 'dual' as const, label: 'Dual', icon: LayoutGrid },
           ] as const)
         : ([
-            { key: 'day' as const, label: 'Agenda', icon: Clock },
             { key: 'month' as const, label: 'Mes', icon: Calendar },
+            { key: 'day' as const, label: 'Agenda', icon: Clock },
           ] as const),
     [canShowDual]
   );

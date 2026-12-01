@@ -15,11 +15,11 @@ import {
   Calendar,
   CheckSquare,
   FileText,
-  LayoutGrid,
   Moon,
   Plus,
   Sun,
   User,
+  type AppIcon,
 } from '../../src/components/icons';
 import {
   iconMetrics,
@@ -58,19 +58,12 @@ interface NavModuleItem {
   label: string;
   shortLabel: string;
   module: MacModuleType;
-  icon: typeof LayoutGrid;
+  icon?: AppIcon;
+  useAppLogo?: boolean;
 }
 
+// Orden compartido (escritorio y móvil): Calendario · Recordatorios · Dashboard (AppLogo al centro) · Hábitos · Notas
 const NAV_ITEMS: readonly NavModuleItem[] = [
-  {
-    routeName: 'index',
-    href: '/(tabs)',
-    matchPaths: ['/', '/index'],
-    label: 'Dashboard',
-    shortLabel: 'Inicio',
-    module: 'dashboard',
-    icon: LayoutGrid,
-  },
   {
     routeName: 'calendar',
     href: '/(tabs)/calendar',
@@ -88,6 +81,15 @@ const NAV_ITEMS: readonly NavModuleItem[] = [
     shortLabel: 'Avisos',
     module: 'reminders',
     icon: Bell,
+  },
+  {
+    routeName: 'index',
+    href: '/(tabs)',
+    matchPaths: ['/', '/index'],
+    label: 'Dashboard',
+    shortLabel: 'Inicio',
+    module: 'dashboard',
+    useAppLogo: true,
   },
   {
     routeName: 'habits',
@@ -109,15 +111,6 @@ const NAV_ITEMS: readonly NavModuleItem[] = [
   },
 ];
 
-// En móvil: Agenda · Avisos · Dashboard/Inicio (centro) · Hábitos · Notas
-const MOBILE_DOCK_ITEMS: readonly NavModuleItem[] = [
-  NAV_ITEMS[1]!,
-  NAV_ITEMS[2]!,
-  NAV_ITEMS[0]!,
-  NAV_ITEMS[3]!,
-  NAV_ITEMS[4]!,
-];
-
 function DesktopIconRail({
   userName,
   userEmail,
@@ -137,26 +130,32 @@ function DesktopIconRail({
   const navItems: RailCapsuleItem[] = NAV_ITEMS.map((item) => {
     const isActive = item.matchPaths.includes(pathname);
     const IconComp = item.icon;
+    const isLogoItem = Boolean(item.useAppLogo);
     return {
       id: item.routeName,
       isActive,
       backgroundColor: isActive ? theme.accentPrimary : theme.pillBg,
+      borderColor: isLogoItem && isActive ? theme.accentPrimary : undefined,
+      borderWidth: isLogoItem && isActive ? 1.5 : 0,
       accessibilityRole: 'tab',
       accessibilityLabel: item.label,
       onPress: () => router.push(item.href),
-      renderIcon: ({ hovered }) => (
-        <IconComp
-          size={20}
-          color={
-            isActive
-              ? theme.accentPrimaryText
-              : hovered
-                ? theme.textPrimary
-                : theme.textSecondary
-          }
-          strokeWidth={isActive ? 2.1 : iconMetrics.strokeWidth}
-        />
-      ),
+      renderIcon: ({ hovered }) =>
+        isLogoItem ? (
+          <AppLogo size={28} accessibilityLabel="Organiza · Ir al Dashboard" />
+        ) : IconComp ? (
+          <IconComp
+            size={20}
+            color={
+              isActive
+                ? theme.accentPrimaryText
+                : hovered
+                  ? theme.textPrimary
+                  : theme.textSecondary
+            }
+            strokeWidth={isActive ? 2.1 : iconMetrics.strokeWidth}
+          />
+        ) : null,
     };
   });
 
@@ -212,18 +211,6 @@ function DesktopIconRail({
   return (
     <View style={[styles.railColumn, { backgroundColor: theme.canvas }]}>
       <View style={styles.railTopGroup}>
-        <Pressable
-          onPress={() => router.push('/(tabs)')}
-          accessibilityRole="button"
-          accessibilityLabel="Organiza · Ir al inicio"
-          style={({ pressed }) => [
-            styles.railLogoBtn,
-            pressed && { opacity: 0.82 },
-          ]}
-        >
-          <AppLogo size={42} />
-        </Pressable>
-
         {/* Cápsula vertical principal con burbuja Liquid Glass deslizante */}
         <LiquidGlassRailCapsule items={navItems} shadowStyle={shadows.floatingDock} />
       </View>
@@ -256,10 +243,10 @@ function FloatingLiquidGlassDock({
         style={styles.dockCard}
         contentStyle={styles.dockContent}
       >
-        {MOBILE_DOCK_ITEMS.map((item) => {
+        {NAV_ITEMS.map((item) => {
           const routeIndex = state.routes.findIndex((r) => r.name === item.routeName);
           const isFocused = state.index === routeIndex;
-          const isCenterDashboard = item.routeName === 'index';
+          const isCenterDashboard = Boolean(item.useAppLogo);
           const IconComponent = item.icon;
 
           const handlePress = () => {
@@ -298,11 +285,15 @@ function FloatingLiquidGlassDock({
                   },
                 ]}
               >
-                <IconComponent
-                  size={isCenterDashboard ? 20 : 18}
-                  color={isFocused ? theme.accentPrimaryText : theme.textSecondary}
-                  strokeWidth={isCenterDashboard ? 2 : iconMetrics.strokeWidth}
-                />
+                {isCenterDashboard ? (
+                  <AppLogo size={24} accessibilityLabel="Organiza · Ir al Dashboard" />
+                ) : IconComponent ? (
+                  <IconComponent
+                    size={18}
+                    color={isFocused ? theme.accentPrimaryText : theme.textSecondary}
+                    strokeWidth={iconMetrics.strokeWidth}
+                  />
+                ) : null}
               </View>
               <Text
                 style={[
@@ -403,12 +394,6 @@ const styles = StyleSheet.create({
   railTopGroup: {
     alignItems: 'center',
     gap: 14,
-  },
-  railLogoBtn: {
-    width: 44,
-    height: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   railInitials: {
     fontSize: 13,
