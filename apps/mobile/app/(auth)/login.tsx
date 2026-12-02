@@ -78,7 +78,7 @@ function mapAuthErrorMessage(err: {
   const code = (err.code || '').toLowerCase();
 
   if (code === 'auth_timeout' || msg.includes('abort') || msg.includes('timeout')) {
-    return `El servidor (${API_BASE_URL}) tardó demasiado en responder. Verifica que "npm run dev:api:cloud" o "npm run dev:api" esté activo e intenta de nuevo.`;
+    return `El servidor (${API_BASE_URL}) tardó demasiado en responder. Verifica tu conexión e intenta de nuevo.`;
   }
 
   if (
@@ -87,7 +87,7 @@ function mapAuthErrorMessage(err: {
     msg.includes('network') ||
     msg.includes('load failed')
   ) {
-    return `No se pudo conectar al servidor (${API_BASE_URL}). Verifica tu conexión o que "npm run dev:api:cloud" o "npm run dev:api" esté activo.`;
+    return `No se pudo conectar al servidor (${API_BASE_URL}). Verifica tu conexión e intenta de nuevo.`;
   }
 
   if (
@@ -104,10 +104,6 @@ function mapAuthErrorMessage(err: {
     return 'Correo o contraseña incorrectos.';
   }
 
-  if (msg.includes('invalid origin') || code.includes('invalid_origin')) {
-    return 'Origen de navegador no autorizado en Better Auth. Revisa TRUSTED_ORIGINS en apps/api.';
-  }
-
   if (err.status && err.status >= 500) {
     return err.message
       ? `Error interno del servidor (${err.status}): ${err.message}`
@@ -120,7 +116,6 @@ function mapAuthErrorMessage(err: {
 export default function LoginScreen() {
   const { theme, isDark, toggleTheme } = useTheme();
   const router = useRouter();
-  const { refetch: refetchSession } = authClient.useSession();
   const isMountedRef = useRef(true);
 
   const [isRegisterMode, setIsRegisterMode] = useState(false);
@@ -209,12 +204,6 @@ export default function LoginScreen() {
         }
         return;
       }
-
-      await withTimeout(
-        Promise.resolve(refetchSession()),
-        4000,
-        'SESSION_REFETCH_TIMEOUT'
-      ).catch(() => undefined);
 
       await hydrateWorkspaceFromCloud(authenticatedUserId);
 

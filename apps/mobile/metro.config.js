@@ -12,7 +12,7 @@ config.resolver.nodeModulesPaths = [
   path.resolve(monorepoRoot, 'node_modules'),
 ];
 
-// Requerido por Better Auth (`better-auth/react` y `@better-auth/expo/client`) y Drizzle ORM
+// Requerido por Drizzle ORM y paquetes modernos del monorepo
 config.resolver.unstable_enablePackageExports = true;
 
 module.exports = config;

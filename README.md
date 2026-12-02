@@ -1,6 +1,6 @@
 # Organiza-App — Personal Productivity OS (Offline-First + Cloudflare Edge)
 
-Arquitectura **Local-First (0 ms)** con **Expo SQLite (WAL)**, sincronización en segundo plano hacia **Cloudflare Workers + D1**, autenticación **Better Auth ($0 USD)** y sistema de diseño **Tesla White + Liquid Glass + Iconos macOS**.
+Arquitectura **Local-First (0 ms)** con **Expo SQLite (WAL)**, sincronización en segundo plano hacia **Cloudflare Workers + D1**, autenticación **Bearer Token con Web Crypto ($0 USD)** y sistema de diseño **Tesla White + Liquid Glass + Iconos macOS**.
 
 ## Estructura del Monorepo
 
@@ -13,12 +13,12 @@ organiza-app/
 │       └── src/
 │           └── schema.ts            # Esquema Drizzle ORM único para Expo SQLite y Cloudflare D1
 ├── apps/
-│   ├── api/                         # Backend Cloudflare Workers + Hono + D1 + Better Auth ($0)
+│   ├── api/                         # Backend Cloudflare Workers + Hono + D1 + Bearer Auth ($0)
 │   │   ├── wrangler.toml
 │   │   ├── drizzle.config.ts
 │   │   └── src/
-│   │       ├── auth.ts              # Configuración Better Auth + @better-auth/expo
-│   │       └── index.ts             # API Hono: /api/auth/* y /api/sync (Push/Pull Batch)
+│   │       ├── auth.ts              # PBKDF2-SHA256, tokens Bearer y verificación scrypt heredada
+│   │       └── index.ts             # API Hono: /api/auth/*, /api/sync, /api/push/* y /api/media/*
 │   └── mobile/                      # App React Native Expo (Expo Router)
 │       ├── app/
 │       │   ├── _layout.tsx          # Providers (GestureHandler, SQLite init, Auth guard)
@@ -39,7 +39,8 @@ organiza-app/
 │           │   ├── client.ts        # Conexión expo-sqlite + Drizzle ORM + migración auto
 │           │   └── sync.ts          # Motor Sync Offline-First (envía isDirty=true a Cloudflare)
 │           ├── services/
-│           │   ├── authClient.ts    # Cliente @better-auth/expo con expo-secure-store
+│           │   ├── storage.ts       # Persistencia de Bearer token (SecureStore / localStorage)
+│           │   ├── authClient.ts    # Cliente REST Bearer Auth conectado directo a Cloudflare
 │           │   └── notifications.ts # Recordatorios locales gratuitos (expo-notifications)
 │           └── features/
 │               ├── today/           # Hooks y lógica de Tareas, Recordatorios y Hábitos (Fase 1)
@@ -54,13 +55,19 @@ organiza-app/
    npm install
    ```
 
-2. **Iniciar el Backend Edge (Cloudflare Workers + D1 en local):**
+2. **Previsualizar cambios en Web (conectado directo a Cloudflare Workers, sin servidor local):**
+   ```bash
+   npm run web
+   ```
+
+3. **Desplegar cambios a producción (Web + Worker API):**
+   ```bash
+   npm run deploy
+   ```
+
+4. *(Opcional)* **Desarrollo local del Backend Edge (Cloudflare Workers + D1 en local):**
    ```bash
    npm run db:migrate:local
    npm run dev:api
-   ```
-
-3. **Iniciar la App Móvil (Expo Router + SQLite Offline-First):**
-   ```bash
-   npm run dev:mobile
+   # En apps/mobile/.env configura EXPO_PUBLIC_API_URL=http://localhost:8787
    ```

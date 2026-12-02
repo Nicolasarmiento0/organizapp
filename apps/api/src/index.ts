@@ -1,4 +1,4 @@
-import { Hono } from 'hono';
+import { Context, Hono, Next } from 'hono';
 import { cors } from 'hono/cors';
 import {
   and,
@@ -23,10 +23,15 @@ import {
   type SyncBatchResponse,
 } from '@organiza/shared/schema';
 import {
-  createAuth,
+  generateSessionToken,
+  hashPassword,
+  hashToken,
+  resolveActionTokenSecret,
+  resolveAppUrl,
+  SESSION_TTL_MS,
+  verifyPassword,
   type CloudflareBindings,
   type AuthenticatedUser,
-  type AuthenticatedSession,
 } from './auth';
 import {
   sendWebPushNotification,
@@ -36,7 +41,6 @@ import {
 
 interface AppVariables {
   user: AuthenticatedUser;
-  session: AuthenticatedSession;
 }
 
 const app = new Hono<{
@@ -58,101 +62,305 @@ function logEvent(level: 'info' | 'warn' | 'error', event: string, details: Reco
 app.use(
   '/api/*',
   cors({
-    origin: (origin) => origin || '*',
-    allowHeaders: [
-      'Content-Type',
-      'Authorization',
-      'Cookie',
-      'expo-origin',
-      'X-Requested-With',
-    ],
+    origin: '*',
+    allowHeaders: ['Content-Type', 'Authorization'],
     allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-    exposeHeaders: ['Content-Length', 'Set-Cookie'],
     maxAge: 86400,
-    credentials: true,
   })
 );
+
+function parseExpiresAtMs(value: number | string): number {
+  if (typeof value === 'number') return value;
+  const trimmed = String(value).trim();
+  if (/^\d+$/.test(trimmed)) return Number(trimmed);
+  return Date.parse(trimmed);
+}
+
+async function getAuthenticatedUser(
+  c: Context<{ Bindings: CloudflareBindings; Variables: AppVariables }>
+): Promise<AuthenticatedUser | null> {
+  const authHeader = c.req.header('Authorization');
+  if (!authHeader?.startsWith('Bearer ')) {
+    return null;
+  }
+
+  const token = authHeader.slice(7).trim();
+  if (!token) {
+    return null;
+  }
+
+  const tokenHash = await hashToken(token);
+  const row = await c.env.DB.prepare(
+    `SELECT u.id, u.email, u.name, s.expires_at
+     FROM session s
+     JOIN user u ON u.id = s.user_id
+     WHERE s.token = ?
+     LIMIT 1`
+  )
+    .bind(tokenHash)
+    .first<{
+      id: string;
+      email: string;
+      name: string;
+      expires_at: number | string;
+    }>();
+
+  if (!row) {
+    return null;
+  }
+
+  const expiresAtMs = parseExpiresAtMs(row.expires_at);
+  if (!Number.isFinite(expiresAtMs) || expiresAtMs < Date.now()) {
+    return null;
+  }
+
+  return {
+    id: row.id,
+    email: row.email,
+    name: row.name,
+  };
+}
+
+async function requireAuth(
+  c: Context<{ Bindings: CloudflareBindings; Variables: AppVariables }>,
+  next: Next
+) {
+  const user = await getAuthenticatedUser(c);
+  if (!user) {
+    return c.json({ ok: false, error: 'UNAUTHORIZED' }, 401);
+  }
+
+  c.set('user', user);
+  await next();
+}
 
 app.get('/api/health', (c) => {
   return c.json({
     ok: true,
     service: 'organiza-app-api',
     runtime: 'cloudflare-workers-d1',
+    auth: 'bearer-token',
     timestamp: Date.now(),
   });
 });
 
 /**
- * Endpoints de Autenticación Better Auth + @better-auth/expo ($0)
+ * Endpoints de Autenticación Bearer Token con Web Crypto API (arquitectura FinanzApp)
  */
-app.on(['GET', 'POST'], '/api/auth/*', async (c) => {
+app.post('/api/auth/register', async (c) => {
+  let body: { name?: string; email?: string; password?: string };
   try {
-    const auth = createAuth(c.env);
-    return await auth.handler(c.req.raw);
+    body = await c.req.json();
+  } catch {
+    return c.json({ ok: false, error: 'Solicitud JSON inválida.' }, 400);
+  }
+
+  const email = body.email?.trim().toLowerCase();
+  const password = body.password;
+  const name =
+    body.name?.trim() || (email ? email.split('@')[0] : '') || 'Usuario Organiza';
+
+  if (!email || !email.includes('@')) {
+    return c.json({ ok: false, error: 'Ingresa un correo electrónico válido.' }, 400);
+  }
+  if (!password || password.length < 8) {
+    return c.json(
+      { ok: false, error: 'La contraseña debe tener al menos 8 caracteres.' },
+      400
+    );
+  }
+
+  try {
+    const existing = await c.env.DB.prepare(
+      'SELECT id FROM user WHERE LOWER(email) = ? LIMIT 1'
+    )
+      .bind(email)
+      .first<{ id: string }>();
+
+    if (existing) {
+      return c.json(
+        {
+          ok: false,
+          error: 'Ya existe una cuenta con este correo. Prueba Iniciar Sesión.',
+        },
+        409
+      );
+    }
+
+    const now = Date.now();
+    const userId = crypto.randomUUID();
+    const accountRowId = crypto.randomUUID();
+    const sessionId = crypto.randomUUID();
+    const passwordHash = await hashPassword(password);
+    const token = generateSessionToken();
+    const tokenHash = await hashToken(token);
+    const expiresAt = now + SESSION_TTL_MS;
+    const userAgent = c.req.header('user-agent')?.slice(0, 300) ?? null;
+
+    await c.env.DB.batch([
+      c.env.DB.prepare(
+        `INSERT INTO user (id, name, email, email_verified, image, created_at, updated_at)
+         VALUES (?, ?, ?, 0, NULL, ?, ?)`
+      ).bind(userId, name, email, now, now),
+      c.env.DB.prepare(
+        `INSERT INTO account (id, account_id, provider_id, user_id, password, created_at, updated_at)
+         VALUES (?, ?, 'credential', ?, ?, ?, ?)`
+      ).bind(accountRowId, userId, userId, passwordHash, now, now),
+      c.env.DB.prepare(
+        `INSERT INTO session (id, expires_at, token, created_at, updated_at, ip_address, user_agent, user_id)
+         VALUES (?, ?, ?, ?, ?, NULL, ?, ?)`
+      ).bind(sessionId, expiresAt, tokenHash, now, now, userAgent, userId),
+    ]);
+
+    logEvent('info', 'auth_register_succeeded', { userId });
+
+    return c.json(
+      {
+        token,
+        user: { id: userId, email, name },
+      },
+      201
+    );
   } catch (error) {
-    logEvent('error', 'auth_handler_error', {
-      path: c.req.path,
-      method: c.req.method,
+    logEvent('error', 'auth_register_failed', {
       message: error instanceof Error ? error.message : 'Unknown auth error',
     });
     return c.json(
       {
         ok: false,
-        error: 'AUTH_INTERNAL_ERROR',
-        message: error instanceof Error ? error.message : 'Error interno de autenticación',
+        error: 'No se pudo crear la cuenta. Intenta nuevamente.',
       },
       500
     );
   }
 });
 
+app.post('/api/auth/login', async (c) => {
+  let body: { email?: string; password?: string };
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ ok: false, error: 'Solicitud JSON inválida.' }, 400);
+  }
+
+  const email = body.email?.trim().toLowerCase();
+  const password = body.password;
+
+  if (!email || !password) {
+    return c.json({ ok: false, error: 'Correo y contraseña requeridos.' }, 400);
+  }
+
+  try {
+    const accountRow = await c.env.DB.prepare(
+      `SELECT u.id, u.email, u.name, a.id AS account_row_id, a.password AS password_hash
+       FROM user u
+       JOIN account a ON a.user_id = u.id AND a.provider_id = 'credential'
+       WHERE LOWER(u.email) = ?
+       LIMIT 1`
+    )
+      .bind(email)
+      .first<{
+        id: string;
+        email: string;
+        name: string;
+        account_row_id: string;
+        password_hash: string | null;
+      }>();
+
+    if (!accountRow || !accountRow.password_hash) {
+      return c.json({ ok: false, error: 'Correo o contraseña incorrectos.' }, 401);
+    }
+
+    const verification = await verifyPassword(password, accountRow.password_hash);
+    if (!verification.valid) {
+      return c.json({ ok: false, error: 'Correo o contraseña incorrectos.' }, 401);
+    }
+
+    const now = Date.now();
+    const token = generateSessionToken();
+    const tokenHash = await hashToken(token);
+    const sessionId = crypto.randomUUID();
+    const expiresAt = now + SESSION_TTL_MS;
+    const userAgent = c.req.header('user-agent')?.slice(0, 300) ?? null;
+
+    const statements: D1PreparedStatement[] = [
+      c.env.DB.prepare(
+        `INSERT INTO session (id, expires_at, token, created_at, updated_at, ip_address, user_agent, user_id)
+         VALUES (?, ?, ?, ?, ?, NULL, ?, ?)`
+      ).bind(sessionId, expiresAt, tokenHash, now, now, userAgent, accountRow.id),
+      c.env.DB.prepare(
+        'DELETE FROM session WHERE user_id = ? AND expires_at < ?'
+      ).bind(accountRow.id, now),
+    ];
+
+    if (verification.needsRehash) {
+      const upgradedHash = await hashPassword(password);
+      statements.push(
+        c.env.DB.prepare(
+          'UPDATE account SET password = ?, updated_at = ? WHERE id = ?'
+        ).bind(upgradedHash, now, accountRow.account_row_id)
+      );
+    }
+
+    await c.env.DB.batch(statements);
+
+    logEvent('info', 'auth_login_succeeded', {
+      userId: accountRow.id,
+      rehashed: verification.needsRehash,
+    });
+
+    return c.json({
+      token,
+      user: {
+        id: accountRow.id,
+        email: accountRow.email,
+        name: accountRow.name,
+      },
+    });
+  } catch (error) {
+    logEvent('error', 'auth_login_failed', {
+      message: error instanceof Error ? error.message : 'Unknown auth error',
+    });
+    return c.json(
+      {
+        ok: false,
+        error: 'Error interno al iniciar sesión.',
+      },
+      500
+    );
+  }
+});
+
+app.get('/api/auth/me', async (c) => {
+  const user = await getAuthenticatedUser(c);
+  if (!user) {
+    return c.json({ ok: false, error: 'Sesión expirada o inválida' }, 401);
+  }
+
+  return c.json({ user });
+});
+
+app.post('/api/auth/logout', async (c) => {
+  const authHeader = c.req.header('Authorization');
+  if (authHeader?.startsWith('Bearer ')) {
+    const token = authHeader.slice(7).trim();
+    if (token) {
+      const tokenHash = await hashToken(token);
+      await c.env.DB.prepare('DELETE FROM session WHERE token = ?')
+        .bind(tokenHash)
+        .run();
+    }
+  }
+  return c.json({ ok: true });
+});
+
 /**
- * Middleware de sesión para rutas protegidas de sincronización
+ * Middleware de sesión Bearer para rutas protegidas
  */
-app.use('/api/sync/*', async (c, next) => {
-  const auth = createAuth(c.env);
-  const sessionResult = await auth.api.getSession({
-    headers: c.req.raw.headers,
-  });
-
-  if (!sessionResult) {
-    return c.json({ ok: false, error: 'UNAUTHORIZED' }, 401);
-  }
-
-  c.set('user', sessionResult.user);
-  c.set('session', sessionResult.session);
-  await next();
-});
-
-app.use('/api/sync', async (c, next) => {
-  const auth = createAuth(c.env);
-  const sessionResult = await auth.api.getSession({
-    headers: c.req.raw.headers,
-  });
-
-  if (!sessionResult) {
-    return c.json({ ok: false, error: 'UNAUTHORIZED' }, 401);
-  }
-
-  c.set('user', sessionResult.user);
-  c.set('session', sessionResult.session);
-  await next();
-});
-
-app.use('/api/push/*', async (c, next) => {
-  const auth = createAuth(c.env);
-  const sessionResult = await auth.api.getSession({
-    headers: c.req.raw.headers,
-  });
-
-  if (!sessionResult) {
-    return c.json({ ok: false, error: 'UNAUTHORIZED' }, 401);
-  }
-
-  c.set('user', sessionResult.user);
-  c.set('session', sessionResult.session);
-  await next();
-});
+app.use('/api/sync/*', requireAuth);
+app.use('/api/sync', requireAuth);
+app.use('/api/push/*', requireAuth);
+app.use('/api/media/upload', requireAuth);
 
 /**
  * Motor de Sincronización Edge Batch (Push + Pull con resolución Last-Write-Wins)
@@ -806,14 +1014,7 @@ function decodeBase64ToUint8Array(base64Input: string): Uint8Array {
  * Sube imágenes comprimidas (WebP ~80 KB) al bucket gratuito de Cloudflare R2.
  */
 app.post('/api/media/upload', async (c) => {
-  const auth = createAuth(c.env);
-  const sessionResult = await auth.api.getSession({
-    headers: c.req.raw.headers,
-  });
-
-  if (!sessionResult) {
-    return c.json({ ok: false, error: 'UNAUTHORIZED' }, 401);
-  }
+  const user = c.get('user');
 
   const bucket = c.env.MEDIA_BUCKET;
   if (!bucket) {
@@ -855,7 +1056,7 @@ app.post('/api/media/upload', async (c) => {
     }
   } catch (error) {
     logEvent('warn', 'media_upload_parse_failed', {
-      userId: sessionResult.user.id,
+      userId: user.id,
       message: error instanceof Error ? error.message : 'Invalid upload payload',
     });
     return c.json({ ok: false, error: 'INVALID_UPLOAD_PAYLOAD' }, 400);
@@ -869,7 +1070,7 @@ app.post('/api/media/upload', async (c) => {
     return c.json({ ok: false, error: 'IMAGE_TOO_LARGE' }, 413);
   }
 
-  const key = `users/${sessionResult.user.id}/${Date.now()}-${crypto.randomUUID().slice(0, 8)}.${ext}`;
+  const key = `users/${user.id}/${Date.now()}-${crypto.randomUUID().slice(0, 8)}.${ext}`;
 
   await bucket.put(key, bytes, {
     httpMetadata: {
@@ -879,7 +1080,7 @@ app.post('/api/media/upload', async (c) => {
   });
 
   logEvent('info', 'media_uploaded_r2', {
-    userId: sessionResult.user.id,
+    userId: user.id,
     key,
     sizeBytes: bytes.byteLength,
     contentType,
@@ -1068,7 +1269,7 @@ app.post('/api/push/test', async (c) => {
     return c.json({ ok: false, error: 'NO_PUSH_SUBSCRIPTIONS' }, 400);
   }
 
-  const subject = c.env.VAPID_SUBJECT || c.env.BETTER_AUTH_URL;
+  const subject = resolveAppUrl(c.env);
   const payload = JSON.stringify({
     title: 'Organiza • Push activo',
     body: 'Las alertas en tiempo real están configuradas correctamente.',
@@ -1150,7 +1351,7 @@ app.post('/api/reminders/push-action', async (c) => {
   let authorizedUserId: string | null = null;
   if (body.actionToken) {
     const verified = await verifyReminderActionToken(
-      c.env.BETTER_AUTH_SECRET,
+      resolveActionTokenSecret(c.env),
       body.actionToken
     );
     if (verified && verified.taskId === taskId) {
@@ -1159,12 +1360,9 @@ app.post('/api/reminders/push-action', async (c) => {
   }
 
   if (!authorizedUserId) {
-    const auth = createAuth(c.env);
-    const sessionResult = await auth.api.getSession({
-      headers: c.req.raw.headers,
-    });
-    if (sessionResult) {
-      authorizedUserId = sessionResult.user.id;
+    const authUser = await getAuthenticatedUser(c);
+    if (authUser) {
+      authorizedUserId = authUser.id;
     }
   }
 
@@ -1323,7 +1521,8 @@ async function processDueRemindersCron(
     }
   }
 
-  const subject = env.VAPID_SUBJECT || env.BETTER_AUTH_URL;
+  const subject = resolveAppUrl(env);
+  const actionTokenSecret = resolveActionTokenSecret(env);
   const MAX_SUBREQUESTS = 40;
   let subrequestsUsed = 0;
   let sentCount = 0;
@@ -1349,7 +1548,7 @@ async function processDueRemindersCron(
     }
 
     const actionToken = await signReminderActionToken(
-      env.BETTER_AUTH_SECRET,
+      actionTokenSecret,
       task.id,
       task.userId
     );

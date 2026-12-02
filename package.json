@@ -2,7 +2,7 @@
   "name": "organiza-app",
   "version": "1.0.0",
   "private": true,
-  "description": "Personal productivity & organization monorepo — Offline-First (Web, iOS, Android) + Cloudflare Workers D1 + Better Auth",
+  "description": "Personal productivity & organization monorepo — Offline-First (Web, iOS, Android) + Cloudflare Workers D1 + Bearer Auth",
   "workspaces": [
     "apps/*",
     "packages/*"
@@ -14,11 +14,11 @@
     "android": "npm --workspace=@organiza/mobile run android",
     "dev:mobile": "npm --workspace=@organiza/mobile run start",
     "dev:api": "npm --workspace=@organiza/api run dev",
-    "dev:api:cloud": "npm --workspace=@organiza/api run dev:cloud",
     "db:generate": "npm --workspace=@organiza/api run db:generate",
     "db:migrate:local": "npm --workspace=@organiza/api run db:migrate:local",
     "db:migrate:remote": "npm --workspace=@organiza/api run db:migrate:remote",
     "build:web": "npm --workspace=@organiza/mobile run build:web",
+    "deploy:api": "npm --workspace=@organiza/api run deploy",
     "deploy": "npm run build:web && npm --workspace=@organiza/api run deploy",
     "typecheck": "npm --workspaces --if-present run typecheck"
   },

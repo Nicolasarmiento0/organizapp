@@ -1,5 +1,5 @@
 import { Platform } from 'react-native';
-import { API_BASE_URL } from './authClient';
+import { API_BASE_URL, getAuthHeaders } from './authClient';
 import { syncWithCloudflareD1 } from '../db/sync';
 
 export type WebPushStatus =
@@ -86,8 +86,9 @@ async function fetchVapidConfig(): Promise<{
   publicKey: string | null;
 }> {
   try {
+    const headers = await getAuthHeaders();
     const res = await fetch(`${API_BASE_URL}/api/push/vapid-public-key`, {
-      credentials: 'include',
+      headers,
     });
     if (!res.ok) {
       return { configured: false, publicKey: null };
@@ -292,10 +293,12 @@ export async function subscribeToWebPush(): Promise<WebPushSnapshot> {
     const authKey =
       subJson.keys?.auth || arrayBufferToBase64Url(subscription.getKey('auth'));
 
+    const headers = await getAuthHeaders({
+      'Content-Type': 'application/json',
+    });
     const saveRes = await fetch(`${API_BASE_URL}/api/push/subscribe`, {
       method: 'POST',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({
         endpoint: subscription.endpoint,
         keys: { p256dh, auth: authKey },
@@ -346,10 +349,12 @@ export async function unsubscribeFromWebPush(): Promise<WebPushSnapshot> {
       await subscription.unsubscribe();
     }
 
+    const headers = await getAuthHeaders({
+      'Content-Type': 'application/json',
+    });
     await fetch(`${API_BASE_URL}/api/push/subscribe`, {
       method: 'DELETE',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify(endpoint ? { endpoint } : {}),
     });
   } catch {
@@ -374,9 +379,10 @@ export async function sendTestWebPush(): Promise<{
     return { ok: false, sent: 0, error: 'Solo disponible en Web/PWA.' };
   }
   try {
+    const headers = await getAuthHeaders();
     const res = await fetch(`${API_BASE_URL}/api/push/test`, {
       method: 'POST',
-      credentials: 'include',
+      headers,
     });
     const data = (await res.json()) as {
       ok?: boolean;

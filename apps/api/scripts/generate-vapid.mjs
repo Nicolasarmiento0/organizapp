@@ -61,8 +61,8 @@ if (args.has('--apply-local')) {
 
     if (/^\[vars\]/m.test(wranglerToml)) {
       wranglerToml = wranglerToml.replace(
-        /(^TRUSTED_ORIGINS\s*=.*$)/m,
-        `$1\n${varsLines}`
+        /^\[vars\]/m,
+        `[vars]\n${varsLines}`
       );
     } else {
       wranglerToml += `\n[vars]\n${varsLines}\n`;

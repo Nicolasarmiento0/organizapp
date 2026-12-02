@@ -1,7 +1,7 @@
 import { Platform } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
-import { API_BASE_URL, authClient } from './authClient';
+import { API_BASE_URL, getAuthHeaders } from './authClient';
 
 export interface CompressedImagePayload {
   dataUrl: string;
@@ -244,25 +244,13 @@ export async function uploadCompressedImageToR2(
   payload: Pick<CompressedImagePayload, 'dataUrl' | 'base64' | 'contentType' | 'sizeBytes'>
 ): Promise<UploadedMediaResult> {
   try {
-    const maybeExpoClient = authClient as unknown as {
-      getCookie?: () => Promise<string> | string;
-    };
-    const cookieHeader =
-      Platform.OS !== 'web' && typeof maybeExpoClient.getCookie === 'function'
-        ? await maybeExpoClient.getCookie()
-        : '';
-
-    const headers: Record<string, string> = {
+    const headers = await getAuthHeaders({
       'Content-Type': 'application/json',
-    };
-    if (cookieHeader) {
-      headers.Cookie = cookieHeader;
-    }
+    });
 
     const response = await fetch(`${API_BASE_URL}/api/media/upload`, {
       method: 'POST',
       headers,
-      credentials: 'include',
       body: JSON.stringify({
         base64: payload.base64,
         contentType: payload.contentType,

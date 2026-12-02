@@ -4,7 +4,11 @@ import type {
   SyncBatchResponse,
 } from '@organiza/shared/schema';
 import { localStore } from './client';
-import { API_BASE_URL, authClient } from '../services/authClient';
+import {
+  API_BASE_URL,
+  invalidateLocalSession,
+} from '../services/authClient';
+import { getToken } from '../services/storage';
 
 export type SyncStatusState = 'idle' | 'syncing' | 'synced' | 'error';
 
@@ -127,15 +131,8 @@ export function syncWithCloudflareD1(options?: SyncOptions): Promise<boolean> {
     emitSyncStatus({ status: 'syncing', lastSyncedAt, lastError: null });
 
     try {
-      const maybeExpoClient = authClient as unknown as {
-        getCookie?: () => Promise<string> | string;
-      };
-      const cookieHeader =
-        Platform.OS !== 'web' && typeof maybeExpoClient.getCookie === 'function'
-          ? await maybeExpoClient.getCookie()
-          : '';
-
-      if (Platform.OS !== 'web' && !cookieHeader) {
+      const token = await getToken();
+      if (!token) {
         emitSyncStatus({
           status: 'error',
           lastSyncedAt,
@@ -159,23 +156,19 @@ export function syncWithCloudflareD1(options?: SyncOptions): Promise<boolean> {
         changes: dirtyChangeset,
       };
 
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-      };
-      if (cookieHeader) {
-        headers.Cookie = cookieHeader;
-      }
-
       const response = await fetch(`${API_BASE_URL}/api/sync`, {
         method: 'POST',
-        headers,
-        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
         keepalive: Boolean(options?.keepalive),
         body: JSON.stringify(payload),
       });
 
       if (response.status === 401) {
         clearRetryTimer();
+        await invalidateLocalSession();
         emitSyncStatus({
           status: 'error',
           lastSyncedAt,

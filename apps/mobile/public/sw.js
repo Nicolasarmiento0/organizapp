@@ -63,7 +63,6 @@ self.addEventListener('notificationclick', (event) => {
         try {
           await fetch('/api/reminders/push-action', {
             method: 'POST',
-            credentials: 'include',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               taskId: data.taskId,
