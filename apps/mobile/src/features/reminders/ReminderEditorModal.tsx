@@ -8,8 +8,10 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { TaskPriority, TaskRecord } from '@organiza/shared/schema';
 import {
   Bell,
@@ -68,7 +70,24 @@ export const ReminderEditorModal: React.FC<ReminderEditorModalProps> = ({
   onDelete,
 }) => {
   const { theme, isDark } = useTheme();
+  const { height: windowHeight } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const isEditing = Boolean(task);
+
+  const topBackdropPad = Math.max(insets.top + 8, spacing.md);
+  const bottomBackdropPad = Math.max(
+    insets.bottom + 8,
+    Platform.OS === 'ios' ? spacing.xl : spacing.lg
+  );
+  const availableViewportHeight = Math.max(
+    320,
+    windowHeight - topBackdropPad - bottomBackdropPad - 12
+  );
+  const sheetMaxHeight = Math.min(
+    Math.round(windowHeight * 0.88),
+    availableViewportHeight
+  );
+  const scrollMaxHeight = Math.max(150, sheetMaxHeight - 188);
 
   const [title, setTitle] = useState('');
   const [notes, setNotes] = useState('');
@@ -185,6 +204,8 @@ export const ReminderEditorModal: React.FC<ReminderEditorModalProps> = ({
         style={[
           styles.backdrop,
           {
+            paddingTop: topBackdropPad,
+            paddingBottom: bottomBackdropPad,
             backgroundColor: isDark
               ? 'rgba(5, 7, 10, 0.74)'
               : 'rgba(15, 17, 21, 0.30)',
@@ -196,7 +217,7 @@ export const ReminderEditorModal: React.FC<ReminderEditorModalProps> = ({
         <LiquidGlassCard
           variant="floating"
           intensity={85}
-          style={styles.sheetContainer}
+          style={[styles.sheetContainer, { maxHeight: sheetMaxHeight }]}
           contentStyle={styles.sheetContent}
         >
           <View style={styles.headerRow}>
@@ -230,7 +251,9 @@ export const ReminderEditorModal: React.FC<ReminderEditorModalProps> = ({
           </View>
 
           <ScrollView
-            showsVerticalScrollIndicator={false}
+            style={[styles.formScrollView, { maxHeight: scrollMaxHeight }]}
+            showsVerticalScrollIndicator
+            nestedScrollEnabled
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={styles.formBody}
           >
@@ -571,8 +594,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  formScrollView: {
+    flexShrink: 1,
+    minHeight: 0,
+  },
   formBody: {
     gap: spacing.md,
+    paddingBottom: spacing.xs,
   },
   titleInput: {
     borderWidth: 1,

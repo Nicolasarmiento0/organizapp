@@ -27,6 +27,11 @@ import {
   getNoteDisplayTitle,
   type NoteTreeNode,
 } from './noteTree';
+import {
+  mergeTagsPreservingPinLock,
+  parseRawNoteTags,
+  setNotePinLockedInTags,
+} from './notePinLock';
 
 export interface CreateNotePageInput {
   title: string;
@@ -241,7 +246,7 @@ export function useNotesWorkspace(userId = '') {
       patch.icon = input.icon;
     }
     if (input.tags !== undefined) {
-      patch.tags = JSON.stringify(input.tags);
+      patch.tags = mergeTagsPreservingPinLock(input.tags, existing?.tags);
     }
     if (input.isPinned !== undefined) {
       patch.isPinned = input.isPinned;
@@ -312,26 +317,31 @@ export function useNotesWorkspace(userId = '') {
     triggerBackgroundSync();
   }, []);
 
+  const setPagePinLocked = useCallback((pageId: string, locked: boolean) => {
+    const current = localStore.getNotePageById(pageId);
+    if (!current) return;
+    localStore.updateNotePage(pageId, {
+      tags: setNotePinLockedInTags(current.tags, locked),
+      isDirty: true,
+      updatedAt: nextMonotonicTimestamp(current.updatedAt),
+    });
+    notifyDatabaseChanged();
+    triggerBackgroundSync();
+  }, []);
+
   const duplicatePage = useCallback(
     (pageId: string) => {
       const source = localStore.getNotePageById(pageId);
       if (!source) return null;
-      let parsedTags: string[] = ['Notas'];
-      try {
-        const raw = JSON.parse(source.tags) as unknown;
-        if (Array.isArray(raw)) {
-          parsedTags = raw.filter((t): t is string => typeof t === 'string');
-        }
-      } catch {
-        // Mantiene tag por defecto
-      }
+      const parsedTags = parseRawNoteTags(source.tags);
+      const tagsToCopy = parsedTags.length > 0 ? parsedTags : ['Notas'];
       const sanitizedSource = sanitizeLegacyNotePageRecord(source);
       const created = insertNotePageOfflineFirst({
         title: `${getNoteDisplayTitle(source)} (Copia)`,
         contentMarkdown: sanitizedSource?.contentMarkdown ?? source.contentMarkdown,
         blocksJson: sanitizedSource?.blocksJson ?? source.blocksJson,
         icon: source.icon,
-        tags: parsedTags,
+        tags: tagsToCopy,
         isPinned: false,
         parentId: source.parentId,
         sortOrder: source.sortOrder + 1,
@@ -437,6 +447,7 @@ export function useNotesWorkspace(userId = '') {
     updatePageBlocks,
     promoteBlockToTask,
     togglePinPage,
+    setPagePinLocked,
     duplicatePage,
     movePage,
     deletePage,

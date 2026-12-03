@@ -12,6 +12,10 @@ import type {
   SyncChangeset,
   SyncBatchResponse,
 } from '@organiza/shared/schema';
+import {
+  getVisibleNoteTags,
+  isNotePinLocked,
+} from '../features/notes/notePinLock';
 
 export function createLocalId(): string {
   try {
@@ -75,15 +79,7 @@ export function extractPlainTextFromBlocksJson(blocksJson?: string | null): stri
 }
 
 export function parseTagsText(tagsJson?: string | null): string {
-  if (!tagsJson) return '';
-  try {
-    const parsed = JSON.parse(tagsJson) as unknown;
-    return Array.isArray(parsed)
-      ? parsed.filter((t): t is string => typeof t === 'string').join(' ')
-      : '';
-  } catch {
-    return '';
-  }
+  return getVisibleNoteTags(tagsJson).join(' ');
 }
 
 export function rankNotePagesInMemory(
@@ -103,11 +99,14 @@ export function rankNotePagesInMemory(
   const scored: Array<{ page: NotePageRecord; score: number }> = [];
   for (const page of pages) {
     if (page.deletedAt) continue;
+    const isLocked = isNotePinLocked(page);
     const titleNorm = normalizeSearchText(page.title);
     const tagsNorm = normalizeSearchText(parseTagsText(page.tags));
-    const bodyNorm = normalizeSearchText(
-      `${page.contentMarkdown}\n${extractPlainTextFromBlocksJson(page.blocksJson)}`
-    );
+    const bodyNorm = isLocked
+      ? ''
+      : normalizeSearchText(
+          `${page.contentMarkdown}\n${extractPlainTextFromBlocksJson(page.blocksJson)}`
+        );
 
     const allMatch = tokens.every(
       (tok) =>

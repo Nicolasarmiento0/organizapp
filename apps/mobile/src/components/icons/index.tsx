@@ -39,6 +39,7 @@ import { TrashBinMinimalisticIcon } from '@solar-icons/react-native/bold-duotone
 import { CloudIcon } from '@solar-icons/react-native/bold-duotone/cloud';
 import { DatabaseIcon } from '@solar-icons/react-native/bold-duotone/database';
 import { LockKeyholeIcon } from '@solar-icons/react-native/bold-duotone/lock-keyhole';
+import { LockKeyholeUnlockedIcon } from '@solar-icons/react-native/bold-duotone/lock-keyhole-unlocked';
 import { LetterIcon } from '@solar-icons/react-native/bold-duotone/letter';
 import { EyeIcon } from '@solar-icons/react-native/bold-duotone/eye';
 import { EyeClosedIcon } from '@solar-icons/react-native/bold-duotone/eye-closed';
@@ -127,6 +128,7 @@ import { MaximizeIcon } from '@solar-icons/react-native/linear/maximize';
 import { MinimizeIcon } from '@solar-icons/react-native/linear/minimize';
 import { Forward2Icon } from '@solar-icons/react-native/linear/forward-2';
 import { LinkIcon } from '@solar-icons/react-native/linear/link';
+import { BackspaceIcon } from '@solar-icons/react-native/linear/backspace';
 
 export interface AppIconProps {
   size?: number;
@@ -202,6 +204,7 @@ export const Trash2 = createDuotoneIcon(TrashBinMinimalisticIcon, 0.42);
 export const Cloud = createDuotoneIcon(CloudIcon, 0.45);
 export const Database = createDuotoneIcon(DatabaseIcon, 0.42);
 export const Lock = createDuotoneIcon(LockKeyholeIcon, 0.42);
+export const Unlock = createDuotoneIcon(LockKeyholeUnlockedIcon, 0.42);
 export const Mail = createDuotoneIcon(LetterIcon, 0.42);
 export const Eye = createDuotoneIcon(EyeIcon, 0.42);
 export const EyeOff = createDuotoneIcon(EyeClosedIcon, 0.42);
@@ -292,3 +295,4 @@ export const Maximize2 = createLinearIcon(MaximizeIcon);
 export const Minimize2 = createLinearIcon(MinimizeIcon);
 export const MoveRight = createLinearIcon(Forward2Icon);
 export const Link = createLinearIcon(LinkIcon);
+export const Backspace = createLinearIcon(BackspaceIcon);

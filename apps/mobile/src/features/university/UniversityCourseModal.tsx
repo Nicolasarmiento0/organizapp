@@ -8,8 +8,10 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type {
   UniversityCourseColor,
   UniversityCourseRecord,
@@ -48,7 +50,24 @@ export const UniversityCourseModal: React.FC<UniversityCourseModalProps> = ({
   onDelete,
 }) => {
   const { theme, isDark } = useTheme();
+  const { height: windowHeight } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const isEditing = Boolean(course);
+
+  const topBackdropPad = Math.max(insets.top + 8, spacing.md);
+  const bottomBackdropPad = Math.max(
+    insets.bottom + 8,
+    Platform.OS === 'ios' ? spacing.xl : spacing.lg
+  );
+  const availableViewportHeight = Math.max(
+    320,
+    windowHeight - topBackdropPad - bottomBackdropPad - 12
+  );
+  const sheetMaxHeight = Math.min(
+    Math.round(windowHeight * 0.88),
+    availableViewportHeight
+  );
+  const scrollMaxHeight = Math.max(150, sheetMaxHeight - 178);
 
   const [name, setName] = useState('');
   const [color, setColor] = useState<UniversityCourseColor>('sand');
@@ -92,6 +111,8 @@ export const UniversityCourseModal: React.FC<UniversityCourseModalProps> = ({
         style={[
           styles.backdrop,
           {
+            paddingTop: topBackdropPad,
+            paddingBottom: bottomBackdropPad,
             backgroundColor: isDark
               ? 'rgba(5, 7, 10, 0.74)'
               : 'rgba(15, 17, 21, 0.30)',
@@ -103,7 +124,7 @@ export const UniversityCourseModal: React.FC<UniversityCourseModalProps> = ({
         <LiquidGlassCard
           variant="floating"
           intensity={85}
-          style={styles.sheetContainer}
+          style={[styles.sheetContainer, { maxHeight: sheetMaxHeight }]}
           contentStyle={styles.sheetContent}
         >
           <View style={styles.headerRow}>
@@ -139,7 +160,9 @@ export const UniversityCourseModal: React.FC<UniversityCourseModalProps> = ({
           </View>
 
           <ScrollView
-            showsVerticalScrollIndicator={false}
+            style={[styles.formScrollView, { maxHeight: scrollMaxHeight }]}
+            showsVerticalScrollIndicator
+            nestedScrollEnabled
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={styles.formBody}
           >
@@ -415,8 +438,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  formScrollView: {
+    flexShrink: 1,
+    minHeight: 0,
+  },
   formBody: {
     gap: spacing.md,
+    paddingBottom: spacing.xs,
   },
   previewBox: {
     borderRadius: 14,

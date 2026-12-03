@@ -21,6 +21,7 @@ import {
   Clock,
   FileText,
   Flame,
+  Lock,
   Pin,
   Plus,
   RefreshCw,
@@ -62,9 +63,11 @@ import {
 import {
   getNoteDisplayTitle,
   getNotePreviewText,
+  getVisibleNoteTags,
   hasCustomNoteTitle,
   insertNotePageOfflineFirst,
   instantiateNoteTemplate,
+  isNotePinLocked,
   normalizeEditableNoteTitle,
   resolveNoteIcon,
   type NoteTemplateId,
@@ -109,15 +112,8 @@ function formatAlertClock(epochMs?: number | null): string | null {
 }
 
 function parseFirstTag(tagsJson: string): string {
-  try {
-    const parsed = JSON.parse(tagsJson) as unknown;
-    if (Array.isArray(parsed) && typeof parsed[0] === 'string') {
-      return parsed[0];
-    }
-  } catch {
-    // Ignorar JSON inválido
-  }
-  return 'Nota';
+  const visible = getVisibleNoteTags(tagsJson);
+  return visible[0] ?? 'Nota';
 }
 
 interface ModuleCardItem {
@@ -288,11 +284,15 @@ export default function DashboardBentoScreen() {
         .filter((h) => h.title.toLowerCase().includes(q))
         .slice(0, 3),
       notes: notes
-        .filter(
-          (n) =>
-            normalizeEditableNoteTitle(n.title).toLowerCase().includes(q) ||
-            getNotePreviewText(n).toLowerCase().includes(q)
-        )
+        .filter((n) => {
+          if (normalizeEditableNoteTitle(n.title).toLowerCase().includes(q)) {
+            return true;
+          }
+          if (isNotePinLocked(n)) {
+            return false;
+          }
+          return getNotePreviewText(n).toLowerCase().includes(q);
+        })
         .slice(0, 3),
     };
   }, [searchQuery, blocksForSelectedDate, tasks, habits, notes]);
@@ -451,7 +451,7 @@ export default function DashboardBentoScreen() {
               </Text>
             </Pressable>
 
-            {/* En móvil, Cuenta, Tema y Captura rápida viven en el orbe Liquid Glass global junto al dock */}
+            {/* En móvil, Cuenta y Tema viven en el orbe Liquid Glass global junto al dock */}
             {hasDesktopRail ? (
               <>
                 {/* Píldora de Cuenta / Perfil */}
@@ -585,21 +585,33 @@ export default function DashboardBentoScreen() {
                     </Text>
                   </Pressable>
                 ))}
-                {searchResults.notes.map((n) => (
-                  <Pressable
-                    key={n.id}
-                    onPress={() => router.push('/(tabs)/notes')}
-                    style={[styles.searchHitRow, { borderColor: theme.divider }]}
-                  >
-                    <FileText size={14} color={theme.textSecondary} strokeWidth={2} />
-                    <Text style={[styles.searchHitText, { color: theme.textPrimary }]} numberOfLines={1}>
-                      {n.title}
-                    </Text>
-                    <Text style={[styles.searchHitTag, { color: theme.textMuted }]}>
-                      Nota
-                    </Text>
-                  </Pressable>
-                ))}
+                {searchResults.notes.map((n) => {
+                  const locked = isNotePinLocked(n);
+                  return (
+                    <Pressable
+                      key={n.id}
+                      onPress={() =>
+                        router.push({
+                          pathname: '/(tabs)/notes',
+                          params: { pageId: n.id },
+                        })
+                      }
+                      style={[styles.searchHitRow, { borderColor: theme.divider }]}
+                    >
+                      {locked ? (
+                        <Lock size={14} color={theme.accentPrimaryLink} />
+                      ) : (
+                        <FileText size={14} color={theme.textSecondary} strokeWidth={2} />
+                      )}
+                      <Text style={[styles.searchHitText, { color: theme.textPrimary }]} numberOfLines={1}>
+                        {getNoteDisplayTitle(n)}
+                      </Text>
+                      <Text style={[styles.searchHitTag, { color: theme.textMuted }]}>
+                        {locked ? 'PIN' : 'Nota'}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
               </View>
             )}
           </LiquidGlassCard>
@@ -1363,9 +1375,12 @@ export default function DashboardBentoScreen() {
 
               <View style={styles.notesList}>
                 {notes.slice(0, 3).map((page) => {
-                  const preview = getNotePreviewText(page);
+                  const locked = isNotePinLocked(page);
+                  const preview = locked
+                    ? 'Contenido protegido con PIN'
+                    : getNotePreviewText(page);
                   const hasTitle = hasCustomNoteTitle(page);
-                  const tagLabel = parseFirstTag(page.tags);
+                  const tagLabel = locked ? 'PIN' : parseFirstTag(page.tags);
                   const NoteIcon = resolveNoteIcon(page.icon);
                   return (
                     <Pressable
@@ -1402,6 +1417,9 @@ export default function DashboardBentoScreen() {
                               strokeWidth={2.2}
                             />
                           ) : null}
+                          {locked ? (
+                            <Lock size={12} color={theme.accentPrimaryLink} />
+                          ) : null}
                           <Text
                             style={[
                               styles.noteTitle,
@@ -1427,11 +1445,22 @@ export default function DashboardBentoScreen() {
                       <View
                         style={[
                           styles.noteTagPill,
-                          { backgroundColor: theme.pillBg },
+                          {
+                            backgroundColor: locked
+                              ? theme.accentPrimarySoft
+                              : theme.pillBg,
+                          },
                         ]}
                       >
                         <Text
-                          style={[styles.noteTagText, { color: theme.textSecondary }]}
+                          style={[
+                            styles.noteTagText,
+                            {
+                              color: locked
+                                ? theme.accentPrimaryLink
+                                : theme.textSecondary,
+                            },
+                          ]}
                         >
                           {tagLabel}
                         </Text>

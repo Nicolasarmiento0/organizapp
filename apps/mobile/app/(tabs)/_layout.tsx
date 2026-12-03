@@ -24,9 +24,9 @@ import {
   CheckSquare,
   FileText,
   Moon,
-  Plus,
   Sun,
   User,
+  X,
   type AppIcon,
 } from '../../src/components/icons';
 import {
@@ -137,7 +137,6 @@ function DesktopIconRail({
   const { height } = useWindowDimensions();
   const isCompactRail = height < 540;
   const { theme, isDark, toggleTheme } = useTheme();
-  const { openQuickCapture } = useQuickCapture();
   const { openAccountSheet } = useAccountSheet();
   const pathname = usePathname();
   const router = useRouter();
@@ -185,23 +184,8 @@ function DesktopIconRail({
 
   const utilityItems: RailCapsuleItem[] = [
     {
-      id: 'quick-capture',
-      dividerBefore: true,
-      glassVariant: 'glassAccent',
-      backgroundColor: theme.accentVolt,
-      accessibilityRole: 'button',
-      accessibilityLabel: 'Captura rápida',
-      onPress: () => openQuickCapture('task'),
-      renderIcon: () => (
-        <Plus
-          size={isCompactRail ? 18 : 20}
-          color={theme.accentVoltText}
-          strokeWidth={2.25}
-        />
-      ),
-    },
-    {
       id: 'theme-toggle',
+      dividerBefore: true,
       glassVariant: 'section',
       backgroundColor: theme.pillBg,
       accessibilityRole: 'button',
@@ -269,12 +253,16 @@ function DesktopIconRail({
 interface MobileUtilityOrbProps {
   isOpen: boolean;
   compact?: boolean;
+  hasSession: boolean;
+  initials: string;
   onPress: () => void;
 }
 
 function MobileUtilityOrb({
   isOpen,
   compact = false,
+  hasSession,
+  initials,
   onPress,
 }: MobileUtilityOrbProps) {
   const { theme, isDark } = useTheme();
@@ -295,9 +283,10 @@ function MobileUtilityOrb({
     };
   });
 
-  const iconRotateStyle = useAnimatedStyle(() => {
+  const iconMotionStyle = useAnimatedStyle(() => {
+    const scale = 1 + openProgress.value * 0.04;
     return {
-      transform: [{ rotate: `${openProgress.value * 45}deg` }],
+      transform: [{ scale }],
     };
   });
 
@@ -305,15 +294,23 @@ function MobileUtilityOrb({
     ? isDark
       ? 'rgba(250, 107, 107, 0.84)'
       : 'rgba(250, 107, 107, 0.88)'
-    : isDark
-      ? 'rgba(22, 25, 32, 0.68)'
-      : 'rgba(255, 255, 255, 0.72)';
+    : hasSession
+      ? isDark
+        ? 'rgba(250, 107, 107, 0.22)'
+        : 'rgba(255, 255, 255, 0.76)'
+      : isDark
+        ? 'rgba(22, 25, 32, 0.68)'
+        : 'rgba(255, 255, 255, 0.72)';
 
   const orbBorder = isOpen
     ? 'rgba(255, 255, 255, 0.56)'
-    : isDark
-      ? 'rgba(255, 255, 255, 0.20)'
-      : 'rgba(255, 255, 255, 0.90)';
+    : hasSession
+      ? isDark
+        ? 'rgba(250, 107, 107, 0.46)'
+        : 'rgba(250, 107, 107, 0.34)'
+      : isDark
+        ? 'rgba(255, 255, 255, 0.20)'
+        : 'rgba(255, 255, 255, 0.90)';
 
   const orbWebGlass = webGlassStyle(
     isOpen
@@ -353,7 +350,7 @@ function MobileUtilityOrb({
         }}
         accessibilityRole="button"
         accessibilityLabel={
-          isOpen ? 'Cerrar utilidades rápidas' : 'Abrir utilidades rápidas'
+          isOpen ? 'Cerrar menú de cuenta y tema' : 'Abrir cuenta y tema'
         }
         accessibilityState={{ expanded: isOpen }}
         style={[
@@ -380,12 +377,30 @@ function MobileUtilityOrb({
             },
           ]}
         />
-        <Animated.View style={iconRotateStyle}>
-          <Plus
-            size={22}
-            color={isOpen ? theme.accentPrimaryText : theme.textPrimary}
-            strokeWidth={2.2}
-          />
+        <Animated.View style={iconMotionStyle}>
+          {isOpen ? (
+            <X
+              size={20}
+              color={theme.accentPrimaryText}
+              strokeWidth={2.3}
+            />
+          ) : hasSession ? (
+            <Text
+              style={[
+                styles.mobileOrbInitials,
+                compact && styles.mobileOrbInitialsCompact,
+                { color: theme.accentPrimaryLink },
+              ]}
+            >
+              {initials}
+            </Text>
+          ) : (
+            <User
+              size={20}
+              color={theme.textPrimary}
+              strokeWidth={1.9}
+            />
+          )}
         </Animated.View>
       </Pressable>
     </Animated.View>
@@ -410,7 +425,6 @@ function MobileUtilityPopover({
   hasSession,
 }: MobileUtilityPopoverProps) {
   const { theme, isDark, toggleTheme } = useTheme();
-  const { openQuickCapture } = useQuickCapture();
   const { openAccountSheet } = useAccountSheet();
   const reducedMotion = useReducedMotion();
   const progress = useSharedValue(isOpen ? 1 : 0);
@@ -467,22 +481,6 @@ function MobileUtilityPopover({
       ? 'linear-gradient(160deg, rgba(255,255,255,0.18) 0%, rgba(255,255,255,0.04) 55%, transparent 100%)'
       : 'linear-gradient(160deg, rgba(255,255,255,0.94) 0%, rgba(255,255,255,0.50) 55%, rgba(255,255,255,0.28) 100%)',
   });
-
-  const accentMiniOrbWeb = webGlassStyle(
-    isDark
-      ? {
-          backdropFilter: 'blur(16px) saturate(200%)',
-          WebkitBackdropFilter: 'blur(16px) saturate(200%)',
-          backgroundImage:
-            'linear-gradient(155deg, rgba(255,255,255,0.96) 0%, rgba(235,239,245,0.80) 58%, rgba(220,226,236,0.72) 100%)',
-        }
-      : {
-          backdropFilter: 'blur(16px) saturate(200%)',
-          WebkitBackdropFilter: 'blur(16px) saturate(200%)',
-          backgroundImage:
-            'linear-gradient(155deg, rgba(255,255,255,0.30) 0%, rgba(255,255,255,0.06) 48%, rgba(0,0,0,0.12) 100%)',
-        }
-  );
 
   const primaryMiniOrbWeb = webGlassStyle({
     backdropFilter: 'blur(16px) saturate(200%)',
@@ -690,77 +688,6 @@ function MobileUtilityPopover({
                 )}
               </View>
             </Pressable>
-
-            <View
-              style={[
-                styles.mobilePopoverDivider,
-                {
-                  backgroundColor: isDark
-                    ? 'rgba(255, 255, 255, 0.10)'
-                    : 'rgba(15, 17, 21, 0.08)',
-                },
-              ]}
-            />
-
-            {/* 3. Captura rápida (más cerca del pulgar) */}
-            <Pressable
-              onPress={() => {
-                onClose();
-                openQuickCapture('task');
-              }}
-              accessibilityRole="button"
-              accessibilityLabel="Captura rápida"
-              style={({ pressed }) => [
-                styles.mobilePopoverRow,
-                pressed && {
-                  backgroundColor: theme.hoverBg,
-                  transform: [{ scale: 0.98 }],
-                },
-                webGlassStyle({ cursor: 'pointer', userSelect: 'none' }),
-              ]}
-            >
-              <View style={styles.mobilePopoverLabelCol}>
-                <Text
-                  style={[
-                    styles.mobilePopoverTitle,
-                    { color: theme.textPrimary },
-                  ]}
-                  numberOfLines={1}
-                >
-                  Captura rápida
-                </Text>
-                <Text
-                  style={[
-                    styles.mobilePopoverSub,
-                    { color: theme.textSecondary },
-                  ]}
-                  numberOfLines={1}
-                >
-                  Tarea, evento o nota
-                </Text>
-              </View>
-
-              <View
-                style={[
-                  styles.mobilePopoverMiniOrb,
-                  {
-                    backgroundColor: isDark
-                      ? 'rgba(245, 247, 250, 0.86)'
-                      : 'rgba(17, 19, 24, 0.84)',
-                    borderColor: isDark
-                      ? 'rgba(255, 255, 255, 0.72)'
-                      : 'rgba(255, 255, 255, 0.30)',
-                  },
-                  accentMiniOrbWeb,
-                ]}
-              >
-                <Plus
-                  size={18}
-                  color={theme.accentVoltText}
-                  strokeWidth={2.3}
-                />
-              </View>
-            </Pressable>
           </Animated.View>
         </View>
       </View>
@@ -772,6 +699,9 @@ interface FloatingLiquidGlassDockProps extends BottomTabBarProps {
   isUtilityMenuOpen: boolean;
   onToggleUtilityMenu: () => void;
   onCloseUtilityMenu: () => void;
+  userName?: string | null;
+  userEmail?: string | null;
+  hasSession: boolean;
 }
 
 function FloatingLiquidGlassDock({
@@ -780,12 +710,16 @@ function FloatingLiquidGlassDock({
   isUtilityMenuOpen,
   onToggleUtilityMenu,
   onCloseUtilityMenu,
+  userName,
+  userEmail,
+  hasSession,
 }: FloatingLiquidGlassDockProps) {
   const { theme, isDark } = useTheme();
   const { width } = useWindowDimensions();
   const isCompactPhone = width < 390;
   const insets = useSafeAreaInsets();
   const dockBottom = Math.max(insets.bottom, Platform.OS === 'ios' ? 16 : 12);
+  const initials = getUserInitials(userName, userEmail);
 
   return (
     <View
@@ -945,10 +879,12 @@ function FloatingLiquidGlassDock({
           })}
         </LiquidGlassCard>
 
-        {/* Orbe Liquid Glass desacoplado al costado derecho del dock para +, Tema y Cuenta */}
+        {/* Orbe Liquid Glass desacoplado al costado derecho del dock para Cuenta y Tema */}
         <MobileUtilityOrb
           isOpen={isUtilityMenuOpen}
           compact={isCompactPhone}
+          hasSession={hasSession}
+          initials={initials}
           onPress={onToggleUtilityMenu}
         />
       </View>
@@ -1012,6 +948,9 @@ function TabsShellContent() {
                 isUtilityMenuOpen={utilityMenuOpen}
                 onToggleUtilityMenu={handleToggleUtilityMenu}
                 onCloseUtilityMenu={handleCloseUtilityMenu}
+                userName={session?.user?.name}
+                userEmail={session?.user?.email}
+                hasSession={Boolean(session?.user)}
               />
             )
           }
@@ -1180,6 +1119,14 @@ const styles = StyleSheet.create({
     height: 1.5,
     borderRadius: 999,
     opacity: 0.85,
+  },
+  mobileOrbInitials: {
+    fontSize: 15,
+    fontWeight: '800',
+    letterSpacing: -0.4,
+  },
+  mobileOrbInitialsCompact: {
+    fontSize: 14,
   },
   mobilePopoverScrim: {
     position: 'absolute',

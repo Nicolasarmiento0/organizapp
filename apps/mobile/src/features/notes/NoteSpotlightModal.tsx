@@ -14,6 +14,7 @@ import {
   ArrowRight,
   ChevronRight,
   DocumentAdd,
+  Lock,
   Pin,
   Search,
   Sparkles,
@@ -23,6 +24,7 @@ import { radii, shadows, spacing } from '../../theme/tokens';
 import { useTheme } from '../../theme/ThemeContext';
 import { LiquidGlassCard } from '../../components/glass/LiquidGlassCard';
 import { resolveNoteIcon } from './noteIcons';
+import { isNotePinLocked } from './notePinLock';
 import {
   buildSearchHits,
   getNoteDisplayTitle,
@@ -291,6 +293,9 @@ export const NoteSpotlightModal: React.FC<NoteSpotlightModalProps> = ({
                           >
                             {getNoteDisplayTitle(hit.page)}
                           </Text>
+                          {isNotePinLocked(hit.page) ? (
+                            <Lock size={12} color={theme.accentPrimaryLink} />
+                          ) : null}
                           {hit.page.isPinned ? (
                             <Pin size={12} color={theme.accentPrimaryLink} />
                           ) : null}

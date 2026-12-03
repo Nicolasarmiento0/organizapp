@@ -11,6 +11,7 @@ import type { NotePageRecord } from '@organiza/shared/schema';
 import {
   ChevronDown,
   ChevronRight,
+  Lock,
   Pin,
   Plus,
   Search,
@@ -19,6 +20,7 @@ import {
 import { radii, spacing } from '../../theme/tokens';
 import { useTheme } from '../../theme/ThemeContext';
 import { resolveNoteIcon } from './noteIcons';
+import { isNotePinLocked } from './notePinLock';
 import {
   getBreadcrumbTrail,
   getNoteDisplayTitle,
@@ -84,6 +86,7 @@ export const NoteSidebarTree: React.FC<NoteSidebarTreeProps> = ({
   const renderTreeNode = (node: NoteTreeNode): React.ReactNode => {
     const { page, depth, children } = node;
     const isActive = page.id === activePageId;
+    const isLocked = isNotePinLocked(page);
     const hasTitle = hasCustomNoteTitle(page);
     const hasChildren = children.length > 0;
     const isExpanded = expandedIds[page.id] ?? depth === 0;
@@ -157,6 +160,13 @@ export const NoteSidebarTree: React.FC<NoteSidebarTreeProps> = ({
           >
             {getNoteDisplayTitle(page)}
           </Text>
+
+          {isLocked ? (
+            <Lock
+              size={12}
+              color={isActive ? theme.accentPrimaryLink : theme.textMuted}
+            />
+          ) : null}
 
           {hasChildren && (
             <Text style={[styles.childCount, { color: theme.textMuted }]}>
@@ -249,6 +259,7 @@ export const NoteSidebarTree: React.FC<NoteSidebarTreeProps> = ({
             <View style={styles.pinnedList}>
               {pinnedPages.map((page) => {
                 const isActive = page.id === activePageId;
+                const isLocked = isNotePinLocked(page);
                 const hasTitle = hasCustomNoteTitle(page);
                 const IconComp = resolveNoteIcon(page.icon);
                 return (
@@ -289,6 +300,12 @@ export const NoteSidebarTree: React.FC<NoteSidebarTreeProps> = ({
                     >
                       {getNoteDisplayTitle(page)}
                     </Text>
+                    {isLocked ? (
+                      <Lock
+                        size={12}
+                        color={isActive ? theme.accentPrimaryLink : theme.textMuted}
+                      />
+                    ) : null}
                   </Pressable>
                 );
               })}

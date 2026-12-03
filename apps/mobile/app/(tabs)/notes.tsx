@@ -11,7 +11,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams, usePathname, useRouter } from 'expo-router';
 import {
   Check,
   ChevronRight,
@@ -21,6 +21,7 @@ import {
   FolderOpen,
   Hash,
   ListCheck,
+  Lock,
   Maximize2,
   Minimize2,
   MoveRight,
@@ -32,6 +33,7 @@ import {
   Sparkles,
   Trash2,
   Undo,
+  Unlock,
   X,
 } from '../../src/components/icons';
 import { fontFamilies, radii, spacing, typography } from '../../src/theme/tokens';
@@ -51,11 +53,14 @@ import {
   getNoteDisplayTitle,
   getNotePreviewText,
   hasCustomNoteTitle,
+  isNotePinLocked,
   loadBlocksForPage,
   normalizeEditableNoteTitle,
   NoteBlockEditor,
   NoteIconPickerModal,
   NoteMoveModal,
+  NotePinLockView,
+  NotePinModal,
   NoteSidebarTree,
   NoteSpotlightModal,
   NoteTemplatesModal,
@@ -73,13 +78,14 @@ interface NoteToastState {
   message: string;
   actionLabel?: string;
   onAction?: () => void;
-  variant?: 'task' | 'undo';
+  variant?: 'task' | 'undo' | 'pin';
 }
 
 export default function NotesWorkspaceScreen() {
   const { width } = useWindowDimensions();
   const isDesktop = width >= 860;
   const router = useRouter();
+  const pathname = usePathname();
   const params = useLocalSearchParams<{ pageId?: string }>();
   const { theme, isDark } = useTheme();
   const { data: session } = authClient.useSession();
@@ -103,6 +109,7 @@ export default function NotesWorkspaceScreen() {
     updatePageBlocks,
     promoteBlockToTask,
     togglePinPage,
+    setPagePinLocked,
     duplicatePage,
     movePage,
     deletePage,
@@ -133,17 +140,31 @@ export default function NotesWorkspaceScreen() {
   const [iconPickerOpen, setIconPickerOpen] = useState(false);
   const [moveModalOpen, setMoveModalOpen] = useState(false);
   const [trashModalOpen, setTrashModalOpen] = useState(false);
+  const [removePinModalOpen, setRemovePinModalOpen] = useState(false);
+  const [unlockedPageId, setUnlockedPageId] = useState<string | null>(null);
   const [copiedMarkdown, setCopiedMarkdown] = useState(false);
   const [toastState, setToastState] = useState<NoteToastState | null>(null);
   const toastTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const titleInputRef = useRef<TextInput>(null);
   const lastAppliedParamPageIdRef = useRef<string | null>(null);
+
+  const isActivePagePinProtected = isNotePinLocked(activePage);
+  const isActivePageLocked = Boolean(
+    activePage && isActivePagePinProtected && unlockedPageId !== activePage.id
+  );
+
   const draftStateRef = useRef({
     activePage,
     draftTitle: '',
     draftBlocks: draftBlocks,
+    isActivePageLocked: false,
   });
-  draftStateRef.current = { activePage, draftTitle, draftBlocks };
+  draftStateRef.current = {
+    activePage,
+    draftTitle,
+    draftBlocks,
+    isActivePageLocked,
+  };
 
   const anyModalOpen =
     mobileDrawerOpen ||
@@ -151,7 +172,8 @@ export default function NotesWorkspaceScreen() {
     templatesOpen ||
     iconPickerOpen ||
     moveModalOpen ||
-    trashModalOpen;
+    trashModalOpen ||
+    removePinModalOpen;
 
   const historyActionsRef = useRef<{
     recordChange: typeof recordChange;
@@ -160,6 +182,7 @@ export default function NotesWorkspaceScreen() {
     canUndo: boolean;
     canRedo: boolean;
     anyModalOpen: boolean;
+    isActivePageLocked: boolean;
   }>({
     recordChange,
     undo: () => {},
@@ -167,6 +190,7 @@ export default function NotesWorkspaceScreen() {
     canUndo: false,
     canRedo: false,
     anyModalOpen: false,
+    isActivePageLocked: false,
   });
 
   useEffect(() => {
@@ -204,7 +228,17 @@ export default function NotesWorkspaceScreen() {
       setDraftTitle('');
       setDraftBlocks([createBlock('paragraph')]);
     }
+    setUnlockedPageId((prev) => (prev === activePage?.id ? prev : null));
+    setRemovePinModalOpen(false);
   }, [activePage?.id]);
+
+  // Re-bloquea automáticamente cualquier nota desbloqueada al salir de la pestaña Notas
+  useEffect(() => {
+    if (pathname !== '/notes') {
+      setUnlockedPageId(null);
+      setRemovePinModalOpen(false);
+    }
+  }, [pathname]);
 
   // Atajo global Cmd+K / Ctrl+K + guard CapsLock título + pegar imágenes del portapapeles (Web) -> WebP ~80 KB -> Cloudflare R2
   useEffect(() => {
@@ -297,7 +331,7 @@ export default function NotesWorkspaceScreen() {
       }
 
       const actions = historyActionsRef.current;
-      if (actions.anyModalOpen) return;
+      if (actions.anyModalOpen || actions.isActivePageLocked) return;
 
       const key = event.key.toLowerCase();
       if ((event.metaKey || event.ctrlKey) && !event.altKey && key === 'z') {
@@ -326,7 +360,7 @@ export default function NotesWorkspaceScreen() {
       );
       const file = imageItem?.getAsFile();
       const snap = draftStateRef.current;
-      if (!file || !snap.activePage) return;
+      if (!file || !snap.activePage || snap.isActivePageLocked) return;
 
       event.preventDefault();
       const targetPageId = snap.activePage.id;
@@ -432,6 +466,7 @@ export default function NotesWorkspaceScreen() {
       activePage: curPage,
       draftTitle: restored.title,
       draftBlocks: restored.blocks,
+      isActivePageLocked: draftStateRef.current.isActivePageLocked,
     };
     updatePageBlocks(curPage.id, restored.title, restored.blocks);
     showToast(
@@ -465,6 +500,7 @@ export default function NotesWorkspaceScreen() {
       activePage: curPage,
       draftTitle: restored.title,
       draftBlocks: restored.blocks,
+      isActivePageLocked: draftStateRef.current.isActivePageLocked,
     };
     updatePageBlocks(curPage.id, restored.title, restored.blocks);
     showToast({ message: 'Cambio rehecho', variant: 'undo' }, 2000);
@@ -477,6 +513,42 @@ export default function NotesWorkspaceScreen() {
     canUndo,
     canRedo,
     anyModalOpen,
+    isActivePageLocked,
+  };
+
+  const handleEnablePinLock = () => {
+    if (!activePage) return;
+    setPagePinLocked(activePage.id, true);
+    setUnlockedPageId(null);
+    showToast(
+      {
+        message: 'Nota protegida con PIN de 4 dígitos',
+        variant: 'pin',
+      },
+      2800
+    );
+  };
+
+  const handleLockActivePageNow = () => {
+    if (!activePage) return;
+    setUnlockedPageId(null);
+    showToast({ message: 'Nota bloqueada con PIN', variant: 'pin' }, 2200);
+  };
+
+  const handleUnlockActivePage = () => {
+    if (!activePage) return;
+    setUnlockedPageId(activePage.id);
+    showToast({ message: 'Nota desbloqueada', variant: 'pin' }, 2000);
+  };
+
+  const handleConfirmRemovePin = () => {
+    if (!activePage) return;
+    setPagePinLocked(activePage.id, false);
+    setUnlockedPageId(null);
+    showToast(
+      { message: 'PIN desactivado en esta nota', variant: 'pin' },
+      2600
+    );
   };
 
   const handleTitleChange = (nextTitle: string) => {
@@ -496,6 +568,7 @@ export default function NotesWorkspaceScreen() {
         activePage: curPage,
         draftTitle: nextTitle,
         draftBlocks: prevBlocks,
+        isActivePageLocked: draftStateRef.current.isActivePageLocked,
       };
       setDraftTitle(nextTitle);
       updatePageBlocks(curPage.id, nextTitle, prevBlocks);
@@ -533,6 +606,7 @@ export default function NotesWorkspaceScreen() {
         activePage: curPage,
         draftTitle: prevTitle,
         draftBlocks: nextBlocks,
+        isActivePageLocked: draftStateRef.current.isActivePageLocked,
       };
       setDraftBlocks(nextBlocks);
       updatePageBlocks(curPage.id, prevTitle, nextBlocks);
@@ -789,6 +863,8 @@ export default function NotesWorkspaceScreen() {
           >
             {toastState.variant === 'undo' ? (
               <Undo size={15} color={theme.accentPrimaryLink} strokeWidth={2} />
+            ) : toastState.variant === 'pin' ? (
+              <Lock size={15} color={theme.accentPrimaryLink} />
             ) : (
               <ListCheck size={15} color={theme.accentPrimaryLink} />
             )}
@@ -931,416 +1007,572 @@ export default function NotesWorkspaceScreen() {
 
                   {/* Acciones de página */}
                   <View style={styles.pageActionsRow}>
-                    <Pressable
-                      onPress={handleUndo}
-                      disabled={!canUndo}
-                      accessibilityRole="button"
-                      accessibilityLabel="Deshacer último cambio"
-                      style={({ pressed }) => [
-                        styles.actionChip,
-                        {
-                          backgroundColor: canUndo
-                            ? theme.accentPrimarySoft
-                            : theme.pillBg,
-                          borderColor: canUndo
-                            ? theme.accentPrimaryBorder
-                            : theme.glassBorder,
-                          opacity: canUndo ? (pressed ? 0.78 : 1) : 0.45,
-                        },
-                      ]}
-                    >
-                      <Undo
-                        size={13}
-                        color={canUndo ? theme.accentPrimaryLink : theme.textMuted}
-                        strokeWidth={2}
-                      />
-                      <Text
-                        style={[
-                          styles.actionChipText,
-                          {
-                            color: canUndo
-                              ? theme.accentPrimaryLink
-                              : theme.textMuted,
-                          },
-                        ]}
-                      >
-                        Deshacer
-                      </Text>
-                    </Pressable>
-
-                    {canRedo ? (
-                      <Pressable
-                        onPress={handleRedo}
-                        accessibilityRole="button"
-                        accessibilityLabel="Rehacer cambio"
-                        style={({ pressed }) => [
-                          styles.actionIconBtn,
-                          {
-                            backgroundColor: theme.pillBg,
-                            borderColor: theme.glassBorder,
-                            opacity: pressed ? 0.78 : 1,
-                          },
-                        ]}
-                      >
-                        <Redo
-                          size={13}
-                          color={theme.textSecondary}
-                          strokeWidth={2}
-                        />
-                      </Pressable>
-                    ) : null}
-
-                    <Pressable
-                      onPress={() => handleCreateSubpage(activePage.id)}
-                      accessibilityLabel="Crear subpágina"
-                      style={[
-                        styles.actionChip,
-                        {
-                          backgroundColor: theme.pillBg,
-                          borderColor: theme.glassBorder,
-                        },
-                      ]}
-                    >
-                      <DocumentAdd size={13} color={theme.accentPrimaryLink} />
-                      {isDesktop ? (
-                        <Text style={[styles.actionChipText, { color: theme.textPrimary }]}>
-                          Subpágina
-                        </Text>
-                      ) : null}
-                    </Pressable>
-
-                    <Pressable
-                      onPress={() => togglePinPage(activePage.id)}
-                      accessibilityLabel={
-                        activePage.isPinned ? 'Desfijar página' : 'Fijar página'
-                      }
-                      style={[
-                        styles.actionChip,
-                        {
-                          backgroundColor: activePage.isPinned
-                            ? theme.accentPrimarySoft
-                            : theme.pillBg,
-                          borderColor: activePage.isPinned
-                            ? theme.accentPrimaryBorder
-                            : theme.glassBorder,
-                        },
-                      ]}
-                    >
-                      <Pin
-                        size={13}
-                        color={
-                          activePage.isPinned
-                            ? theme.accentPrimaryLink
-                            : theme.textSecondary
-                        }
-                      />
-                      {isDesktop ? (
-                        <Text
+                    {isActivePageLocked ? (
+                      <>
+                        <View
                           style={[
-                            styles.actionChipText,
+                            styles.actionChip,
                             {
-                              color: activePage.isPinned
-                                ? theme.accentPrimaryLink
-                                : theme.textSecondary,
+                              backgroundColor: theme.accentPrimarySoft,
+                              borderColor: theme.accentPrimaryBorder,
                             },
                           ]}
                         >
-                          {activePage.isPinned ? 'Fijada' : 'Fijar'}
-                        </Text>
-                      ) : null}
-                    </Pressable>
+                          <Lock size={13} color={theme.accentPrimaryLink} />
+                          <Text
+                            style={[
+                              styles.actionChipText,
+                              { color: theme.accentPrimaryLink },
+                            ]}
+                          >
+                            Protegida
+                          </Text>
+                        </View>
 
-                    <Pressable
-                      onPress={() => void handleCopyFullMarkdown()}
-                      accessibilityLabel="Copiar Markdown"
-                      style={[
-                        styles.actionIconBtn,
-                        {
-                          backgroundColor: copiedMarkdown
-                            ? theme.successSoft
-                            : theme.pillBg,
-                          borderColor: theme.glassBorder,
-                        },
-                      ]}
-                    >
-                      {copiedMarkdown ? (
-                        <Check size={13} color={theme.success} strokeWidth={2.2} />
-                      ) : (
-                        <Copy size={13} color={theme.textSecondary} />
-                      )}
-                    </Pressable>
-
-                    <Pressable
-                      onPress={() => setMoveModalOpen(true)}
-                      accessibilityLabel="Mover página"
-                      style={[
-                        styles.actionIconBtn,
-                        {
-                          backgroundColor: theme.pillBg,
-                          borderColor: theme.glassBorder,
-                        },
-                      ]}
-                    >
-                      <MoveRight size={13} color={theme.textSecondary} strokeWidth={2} />
-                    </Pressable>
-
-                    <Pressable
-                      onPress={() => duplicatePage(activePage.id)}
-                      accessibilityLabel="Duplicar página"
-                      style={[
-                        styles.actionIconBtn,
-                        {
-                          backgroundColor: theme.pillBg,
-                          borderColor: theme.glassBorder,
-                        },
-                      ]}
-                    >
-                      <DocumentAdd size={13} color={theme.textSecondary} />
-                    </Pressable>
-
-                    <Pressable
-                      onPress={() => setFocusMode((prev) => !prev)}
-                      accessibilityLabel={
-                        focusMode ? 'Salir de modo enfoque' : 'Modo enfoque'
-                      }
-                      style={[
-                        styles.actionIconBtn,
-                        {
-                          backgroundColor: focusMode
-                            ? theme.accentPrimarySoft
-                            : theme.pillBg,
-                          borderColor: focusMode
-                            ? theme.accentPrimaryBorder
-                            : theme.glassBorder,
-                        },
-                      ]}
-                    >
-                      {focusMode ? (
-                        <Minimize2
-                          size={13}
-                          color={theme.accentPrimaryLink}
-                          strokeWidth={2}
-                        />
-                      ) : (
-                        <Maximize2
-                          size={13}
-                          color={theme.textSecondary}
-                          strokeWidth={2}
-                        />
-                      )}
-                    </Pressable>
-
-                    <Pressable
-                      onPress={handleDeleteActivePage}
-                      accessibilityLabel="Mover a papelera"
-                      style={[
-                        styles.actionIconBtn,
-                        {
-                          backgroundColor: theme.dangerSoft,
-                          borderColor: theme.accentPrimaryBorder,
-                        },
-                      ]}
-                    >
-                      <Trash2 size={13} color={theme.danger} />
-                    </Pressable>
-                  </View>
-                </View>
-
-                {/* Cabecera del documento: Icono seleccionable + Título alto contraste */}
-                <View style={styles.docHeaderRow}>
-                  <Pressable
-                    onPress={() => setIconPickerOpen(true)}
-                    accessibilityLabel="Cambiar icono de página"
-                    style={[
-                      styles.docIconBtn,
-                      {
-                        backgroundColor: notesPalette.background,
-                        borderColor: notesPalette.border,
-                      },
-                    ]}
-                  >
-                    <ActiveIconComp size={22} color={theme.accentPrimaryLink} />
-                  </Pressable>
-
-                  <TextInput
-                    ref={titleInputRef}
-                    value={draftTitle}
-                    onChangeText={handleTitleChange}
-                    placeholder={
-                      activePage.parentId ? 'Nueva Subpágina' : 'Título de la página...'
-                    }
-                    placeholderTextColor={notePlaceholderColor}
-                    style={[
-                      styles.pageTitleInput,
-                      { color: headingContrastColor },
-                    ]}
-                  />
-                </View>
-
-                {/* Barra de estado discreta (Autoguardado + progreso checklists + lectura) */}
-                <View style={styles.metricsStrip}>
-                  <View style={styles.metricsLeftGroup}>
-                    <View
-                      style={[
-                        styles.statusChip,
-                        { backgroundColor: theme.accentPrimarySoft },
-                      ]}
-                    >
-                      <Sparkles size={11} color={theme.accentPrimaryLink} />
-                      <Text
-                        style={[
-                          styles.statusChipText,
-                          { color: theme.accentPrimaryLink },
-                        ]}
-                      >
-                        Guardado en la nube
-                      </Text>
-                    </View>
-
-                    {checklistStats.total > 0 ? (
-                      <View
-                        style={[
-                          styles.checklistBadge,
-                          {
-                            backgroundColor: theme.pillBg,
-                            borderColor: theme.glassBorder,
-                          },
-                        ]}
-                      >
-                        <Text
+                        <Pressable
+                          onPress={() => setFocusMode((prev) => !prev)}
+                          accessibilityLabel={
+                            focusMode ? 'Salir de modo enfoque' : 'Modo enfoque'
+                          }
                           style={[
-                            styles.checklistBadgeText,
-                            { color: theme.textSecondary },
+                            styles.actionIconBtn,
+                            {
+                              backgroundColor: focusMode
+                                ? theme.accentPrimarySoft
+                                : theme.pillBg,
+                              borderColor: focusMode
+                                ? theme.accentPrimaryBorder
+                                : theme.glassBorder,
+                            },
                           ]}
                         >
-                          {checklistStats.done}/{checklistStats.total} checklist
-                        </Text>
-                      </View>
-                    ) : null}
-                  </View>
-
-                  <View style={styles.metricsRight}>
-                    <Hash size={11} color={theme.textMuted} strokeWidth={2} />
-                    <Text style={[styles.metricsText, { color: theme.textMuted }]}>
-                      {metrics.wordCount} palabras
-                      {metrics.readingMinutes > 0
-                        ? ` · ${metrics.readingMinutes} min lectura`
-                        : ''}
-                    </Text>
-                  </View>
-                </View>
-
-                {/* Editor Híbrido: Bloques ligeros + Atajos Markdown + Nota -> Hoy */}
-                <NoteBlockEditor
-                  blocks={draftBlocks}
-                  linkedTasksByBlockId={linkedTasksByBlockId}
-                  headingColor={headingContrastColor}
-                  onChangeBlocks={handleBlocksChange}
-                  onPromoteBlockToTask={handlePromoteBlock}
-                  onOpenLinkedTask={() => router.push('/(tabs)/reminders')}
-                />
-
-                {/* Subpáginas Anidadas (Estilo Notion) */}
-                <View style={[styles.subpagesSection, { borderTopColor: theme.divider }]}>
-                  <View style={styles.subpagesHeader}>
-                    <Text style={[styles.subpagesTitle, { color: theme.textSecondary }]}>
-                      SUBPÁGINAS ANIDADAS ({activeSubpages.length})
-                    </Text>
-                    <Pressable
-                      onPress={() => handleCreateSubpage(activePage.id)}
-                      style={[
-                        styles.addSubpagePill,
-                        {
-                          backgroundColor: theme.accentPrimarySoft,
-                          borderColor: theme.accentPrimaryBorder,
-                        },
-                      ]}
-                    >
-                      <Plus size={12} color={theme.accentPrimaryLink} strokeWidth={2.2} />
-                      <Text
-                        style={[
-                          styles.addSubpageText,
-                          { color: theme.accentPrimaryLink },
-                        ]}
-                      >
-                        Añadir subpágina
-                      </Text>
-                    </Pressable>
-                  </View>
-
-                  {activeSubpages.length > 0 ? (
-                    <View style={styles.subpagesGrid}>
-                      {activeSubpages.map((child) => {
-                        const ChildIcon = resolveNoteIcon(child.icon);
-                        const nestedCount = getDirectChildren(pages, child.id).length;
-                        const snippet = getNotePreviewText(child);
-                        const childHasTitle = hasCustomNoteTitle(child);
-
-                        return (
-                          <Pressable
-                            key={child.id}
-                            onPress={() => setActivePageId(child.id)}
-                            style={({ pressed }) => [
-                              styles.subpageCard,
+                          {focusMode ? (
+                            <Minimize2
+                              size={13}
+                              color={theme.accentPrimaryLink}
+                              strokeWidth={2}
+                            />
+                          ) : (
+                            <Maximize2
+                              size={13}
+                              color={theme.textSecondary}
+                              strokeWidth={2}
+                            />
+                          )}
+                        </Pressable>
+                      </>
+                    ) : (
+                      <>
+                        <Pressable
+                          onPress={handleUndo}
+                          disabled={!canUndo}
+                          accessibilityRole="button"
+                          accessibilityLabel="Deshacer último cambio"
+                          style={({ pressed }) => [
+                            styles.actionChip,
+                            {
+                              backgroundColor: canUndo
+                                ? theme.accentPrimarySoft
+                                : theme.pillBg,
+                              borderColor: canUndo
+                                ? theme.accentPrimaryBorder
+                                : theme.glassBorder,
+                              opacity: canUndo ? (pressed ? 0.78 : 1) : 0.45,
+                            },
+                          ]}
+                        >
+                          <Undo
+                            size={13}
+                            color={canUndo ? theme.accentPrimaryLink : theme.textMuted}
+                            strokeWidth={2}
+                          />
+                          <Text
+                            style={[
+                              styles.actionChipText,
                               {
-                                width: isDesktop ? '48.8%' : '100%',
-                                backgroundColor: theme.cardElevated,
-                                borderColor: theme.glassBorder,
-                                opacity: pressed ? 0.85 : 1,
+                                color: canUndo
+                                  ? theme.accentPrimaryLink
+                                  : theme.textMuted,
                               },
                             ]}
                           >
-                            <View
-                              style={[
-                                styles.subpageIconBox,
-                                { backgroundColor: theme.pillBg },
-                              ]}
-                            >
-                              <ChildIcon size={16} color={theme.accentPrimaryLink} />
-                            </View>
-                            <View style={styles.subpageBody}>
-                              <Text
-                                style={[
-                                  styles.subpageCardTitle,
-                                  {
-                                    color: childHasTitle
-                                      ? theme.textPrimary
-                                      : theme.textMuted,
-                                    fontWeight: childHasTitle ? '700' : '500',
-                                  },
-                                ]}
-                                numberOfLines={1}
-                              >
-                                {getNoteDisplayTitle(child)}
-                              </Text>
-                              <Text
-                                style={[
-                                  styles.subpageCardMeta,
-                                  { color: theme.textMuted },
-                                ]}
-                                numberOfLines={1}
-                              >
-                                {nestedCount > 0
-                                  ? `${nestedCount} subpágina${nestedCount === 1 ? '' : 's'} · `
-                                  : ''}
-                                {snippet || 'Página vacía'}
-                              </Text>
-                            </View>
-                            <ChevronRight
-                              size={14}
-                              color={theme.textMuted}
+                            Deshacer
+                          </Text>
+                        </Pressable>
+
+                        {canRedo ? (
+                          <Pressable
+                            onPress={handleRedo}
+                            accessibilityRole="button"
+                            accessibilityLabel="Rehacer cambio"
+                            style={({ pressed }) => [
+                              styles.actionIconBtn,
+                              {
+                                backgroundColor: theme.pillBg,
+                                borderColor: theme.glassBorder,
+                                opacity: pressed ? 0.78 : 1,
+                              },
+                            ]}
+                          >
+                            <Redo
+                              size={13}
+                              color={theme.textSecondary}
                               strokeWidth={2}
                             />
                           </Pressable>
-                        );
-                      })}
-                    </View>
-                  ) : (
-                    <Text style={[styles.subpagesEmpty, { color: theme.textMuted }]}>
-                      Sin subpáginas todavía. Anida documentos dentro de esta página para organizar ideas o especificaciones.
-                    </Text>
-                  )}
+                        ) : null}
+
+                        <Pressable
+                          onPress={() => handleCreateSubpage(activePage.id)}
+                          accessibilityLabel="Crear subpágina"
+                          style={[
+                            styles.actionChip,
+                            {
+                              backgroundColor: theme.pillBg,
+                              borderColor: theme.glassBorder,
+                            },
+                          ]}
+                        >
+                          <DocumentAdd size={13} color={theme.accentPrimaryLink} />
+                          {isDesktop ? (
+                            <Text style={[styles.actionChipText, { color: theme.textPrimary }]}>
+                              Subpágina
+                            </Text>
+                          ) : null}
+                        </Pressable>
+
+                        <Pressable
+                          onPress={() => togglePinPage(activePage.id)}
+                          accessibilityLabel={
+                            activePage.isPinned ? 'Desfijar página' : 'Fijar página'
+                          }
+                          style={[
+                            styles.actionChip,
+                            {
+                              backgroundColor: activePage.isPinned
+                                ? theme.accentPrimarySoft
+                                : theme.pillBg,
+                              borderColor: activePage.isPinned
+                                ? theme.accentPrimaryBorder
+                                : theme.glassBorder,
+                            },
+                          ]}
+                        >
+                          <Pin
+                            size={13}
+                            color={
+                              activePage.isPinned
+                                ? theme.accentPrimaryLink
+                                : theme.textSecondary
+                            }
+                          />
+                          {isDesktop ? (
+                            <Text
+                              style={[
+                                styles.actionChipText,
+                                {
+                                  color: activePage.isPinned
+                                    ? theme.accentPrimaryLink
+                                    : theme.textSecondary,
+                                },
+                              ]}
+                            >
+                              {activePage.isPinned ? 'Fijada' : 'Fijar'}
+                            </Text>
+                          ) : null}
+                        </Pressable>
+
+                        <Pressable
+                          onPress={
+                            isActivePagePinProtected
+                              ? handleLockActivePageNow
+                              : handleEnablePinLock
+                          }
+                          accessibilityRole="button"
+                          accessibilityLabel={
+                            isActivePagePinProtected
+                              ? 'Bloquear nota con PIN ahora'
+                              : 'Proteger nota con PIN'
+                          }
+                          style={({ pressed }) => [
+                            styles.actionChip,
+                            {
+                              backgroundColor: isActivePagePinProtected
+                                ? theme.accentPrimarySoft
+                                : theme.pillBg,
+                              borderColor: isActivePagePinProtected
+                                ? theme.accentPrimaryBorder
+                                : theme.glassBorder,
+                              opacity: pressed ? 0.78 : 1,
+                            },
+                          ]}
+                        >
+                          <Lock
+                            size={13}
+                            color={
+                              isActivePagePinProtected
+                                ? theme.accentPrimaryLink
+                                : theme.textSecondary
+                            }
+                          />
+                          {isDesktop ? (
+                            <Text
+                              style={[
+                                styles.actionChipText,
+                                {
+                                  color: isActivePagePinProtected
+                                    ? theme.accentPrimaryLink
+                                    : theme.textSecondary,
+                                },
+                              ]}
+                            >
+                              {isActivePagePinProtected ? 'Bloquear' : 'PIN'}
+                            </Text>
+                          ) : null}
+                        </Pressable>
+
+                        <Pressable
+                          onPress={() => void handleCopyFullMarkdown()}
+                          accessibilityLabel="Copiar Markdown"
+                          style={[
+                            styles.actionIconBtn,
+                            {
+                              backgroundColor: copiedMarkdown
+                                ? theme.successSoft
+                                : theme.pillBg,
+                              borderColor: theme.glassBorder,
+                            },
+                          ]}
+                        >
+                          {copiedMarkdown ? (
+                            <Check size={13} color={theme.success} strokeWidth={2.2} />
+                          ) : (
+                            <Copy size={13} color={theme.textSecondary} />
+                          )}
+                        </Pressable>
+
+                        <Pressable
+                          onPress={() => setMoveModalOpen(true)}
+                          accessibilityLabel="Mover página"
+                          style={[
+                            styles.actionIconBtn,
+                            {
+                              backgroundColor: theme.pillBg,
+                              borderColor: theme.glassBorder,
+                            },
+                          ]}
+                        >
+                          <MoveRight size={13} color={theme.textSecondary} strokeWidth={2} />
+                        </Pressable>
+
+                        <Pressable
+                          onPress={() => duplicatePage(activePage.id)}
+                          accessibilityLabel="Duplicar página"
+                          style={[
+                            styles.actionIconBtn,
+                            {
+                              backgroundColor: theme.pillBg,
+                              borderColor: theme.glassBorder,
+                            },
+                          ]}
+                        >
+                          <DocumentAdd size={13} color={theme.textSecondary} />
+                        </Pressable>
+
+                        <Pressable
+                          onPress={() => setFocusMode((prev) => !prev)}
+                          accessibilityLabel={
+                            focusMode ? 'Salir de modo enfoque' : 'Modo enfoque'
+                          }
+                          style={[
+                            styles.actionIconBtn,
+                            {
+                              backgroundColor: focusMode
+                                ? theme.accentPrimarySoft
+                                : theme.pillBg,
+                              borderColor: focusMode
+                                ? theme.accentPrimaryBorder
+                                : theme.glassBorder,
+                            },
+                          ]}
+                        >
+                          {focusMode ? (
+                            <Minimize2
+                              size={13}
+                              color={theme.accentPrimaryLink}
+                              strokeWidth={2}
+                            />
+                          ) : (
+                            <Maximize2
+                              size={13}
+                              color={theme.textSecondary}
+                              strokeWidth={2}
+                            />
+                          )}
+                        </Pressable>
+
+                        <Pressable
+                          onPress={handleDeleteActivePage}
+                          accessibilityLabel="Mover a papelera"
+                          style={[
+                            styles.actionIconBtn,
+                            {
+                              backgroundColor: theme.dangerSoft,
+                              borderColor: theme.accentPrimaryBorder,
+                            },
+                          ]}
+                        >
+                          <Trash2 size={13} color={theme.danger} />
+                        </Pressable>
+                      </>
+                    )}
+                  </View>
                 </View>
+
+                {isActivePageLocked ? (
+                  <NotePinLockView
+                    pageId={activePage.id}
+                    title={getNoteDisplayTitle(activePage)}
+                    iconName={activePage.icon}
+                    keyboardActive={!anyModalOpen}
+                    onUnlock={handleUnlockActivePage}
+                  />
+                ) : (
+                  <>
+                    {/* Cabecera del documento: Icono seleccionable + Título alto contraste */}
+                    <View style={styles.docHeaderRow}>
+                      <Pressable
+                        onPress={() => setIconPickerOpen(true)}
+                        accessibilityLabel="Cambiar icono de página"
+                        style={[
+                          styles.docIconBtn,
+                          {
+                            backgroundColor: notesPalette.background,
+                            borderColor: notesPalette.border,
+                          },
+                        ]}
+                      >
+                        <ActiveIconComp size={22} color={theme.accentPrimaryLink} />
+                      </Pressable>
+
+                      <TextInput
+                        ref={titleInputRef}
+                        value={draftTitle}
+                        onChangeText={handleTitleChange}
+                        placeholder={
+                          activePage.parentId ? 'Nueva Subpágina' : 'Título de la página...'
+                        }
+                        placeholderTextColor={notePlaceholderColor}
+                        style={[
+                          styles.pageTitleInput,
+                          { color: headingContrastColor },
+                        ]}
+                      />
+                    </View>
+
+                    {/* Barra de estado discreta (Autoguardado + PIN + progreso checklists + lectura) */}
+                    <View style={styles.metricsStrip}>
+                      <View style={styles.metricsLeftGroup}>
+                        <View
+                          style={[
+                            styles.statusChip,
+                            { backgroundColor: theme.accentPrimarySoft },
+                          ]}
+                        >
+                          <Sparkles size={11} color={theme.accentPrimaryLink} />
+                          <Text
+                            style={[
+                              styles.statusChipText,
+                              { color: theme.accentPrimaryLink },
+                            ]}
+                          >
+                            Guardado en la nube
+                          </Text>
+                        </View>
+
+                        {isActivePagePinProtected ? (
+                          <Pressable
+                            onPress={() => setRemovePinModalOpen(true)}
+                            accessibilityRole="button"
+                            accessibilityLabel="Desactivar PIN de esta nota"
+                            style={({ pressed }) => [
+                              styles.pinActiveChip,
+                              {
+                                backgroundColor: theme.pillBg,
+                                borderColor: theme.accentPrimaryBorder,
+                                opacity: pressed ? 0.78 : 1,
+                              },
+                            ]}
+                          >
+                            <Unlock size={11} color={theme.accentPrimaryLink} />
+                            <Text
+                              style={[
+                                styles.pinActiveChipText,
+                                { color: theme.textSecondary },
+                              ]}
+                            >
+                              PIN activo ·{' '}
+                              <Text style={{ color: theme.accentPrimaryLink, fontWeight: '700' }}>
+                                Quitar
+                              </Text>
+                            </Text>
+                          </Pressable>
+                        ) : null}
+
+                        {checklistStats.total > 0 ? (
+                          <View
+                            style={[
+                              styles.checklistBadge,
+                              {
+                                backgroundColor: theme.pillBg,
+                                borderColor: theme.glassBorder,
+                              },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.checklistBadgeText,
+                                { color: theme.textSecondary },
+                              ]}
+                            >
+                              {checklistStats.done}/{checklistStats.total} checklist
+                            </Text>
+                          </View>
+                        ) : null}
+                      </View>
+
+                      <View style={styles.metricsRight}>
+                        <Hash size={11} color={theme.textMuted} strokeWidth={2} />
+                        <Text style={[styles.metricsText, { color: theme.textMuted }]}>
+                          {metrics.wordCount} palabras
+                          {metrics.readingMinutes > 0
+                            ? ` · ${metrics.readingMinutes} min lectura`
+                            : ''}
+                        </Text>
+                      </View>
+                    </View>
+
+                    {/* Editor Híbrido: Bloques ligeros + Atajos Markdown + Nota -> Hoy */}
+                    <NoteBlockEditor
+                      blocks={draftBlocks}
+                      linkedTasksByBlockId={linkedTasksByBlockId}
+                      headingColor={headingContrastColor}
+                      onChangeBlocks={handleBlocksChange}
+                      onPromoteBlockToTask={handlePromoteBlock}
+                      onOpenLinkedTask={() => router.push('/(tabs)/reminders')}
+                    />
+
+                    {/* Subpáginas Anidadas (Estilo Notion) */}
+                    <View style={[styles.subpagesSection, { borderTopColor: theme.divider }]}>
+                      <View style={styles.subpagesHeader}>
+                        <Text style={[styles.subpagesTitle, { color: theme.textSecondary }]}>
+                          SUBPÁGINAS ANIDADAS ({activeSubpages.length})
+                        </Text>
+                        <Pressable
+                          onPress={() => handleCreateSubpage(activePage.id)}
+                          style={[
+                            styles.addSubpagePill,
+                            {
+                              backgroundColor: theme.accentPrimarySoft,
+                              borderColor: theme.accentPrimaryBorder,
+                            },
+                          ]}
+                        >
+                          <Plus size={12} color={theme.accentPrimaryLink} strokeWidth={2.2} />
+                          <Text
+                            style={[
+                              styles.addSubpageText,
+                              { color: theme.accentPrimaryLink },
+                            ]}
+                          >
+                            Añadir subpágina
+                          </Text>
+                        </Pressable>
+                      </View>
+
+                      {activeSubpages.length > 0 ? (
+                        <View style={styles.subpagesGrid}>
+                          {activeSubpages.map((child) => {
+                            const ChildIcon = resolveNoteIcon(child.icon);
+                            const nestedCount = getDirectChildren(pages, child.id).length;
+                            const childLocked = isNotePinLocked(child);
+                            const snippet = childLocked
+                              ? 'Nota protegida con PIN'
+                              : getNotePreviewText(child);
+                            const childHasTitle = hasCustomNoteTitle(child);
+
+                            return (
+                              <Pressable
+                                key={child.id}
+                                onPress={() => setActivePageId(child.id)}
+                                style={({ pressed }) => [
+                                  styles.subpageCard,
+                                  {
+                                    width: isDesktop ? '48.8%' : '100%',
+                                    backgroundColor: theme.cardElevated,
+                                    borderColor: theme.glassBorder,
+                                    opacity: pressed ? 0.85 : 1,
+                                  },
+                                ]}
+                              >
+                                <View
+                                  style={[
+                                    styles.subpageIconBox,
+                                    { backgroundColor: theme.pillBg },
+                                  ]}
+                                >
+                                  <ChildIcon size={16} color={theme.accentPrimaryLink} />
+                                </View>
+                                <View style={styles.subpageBody}>
+                                  <View style={styles.subpageTitleRow}>
+                                    <Text
+                                      style={[
+                                        styles.subpageCardTitle,
+                                        {
+                                          color: childHasTitle
+                                            ? theme.textPrimary
+                                            : theme.textMuted,
+                                          fontWeight: childHasTitle ? '700' : '500',
+                                        },
+                                      ]}
+                                      numberOfLines={1}
+                                    >
+                                      {getNoteDisplayTitle(child)}
+                                    </Text>
+                                    {childLocked ? (
+                                      <Lock size={12} color={theme.accentPrimaryLink} />
+                                    ) : null}
+                                  </View>
+                                  <Text
+                                    style={[
+                                      styles.subpageCardMeta,
+                                      { color: theme.textMuted },
+                                    ]}
+                                    numberOfLines={1}
+                                  >
+                                    {nestedCount > 0
+                                      ? `${nestedCount} subpágina${nestedCount === 1 ? '' : 's'} · `
+                                      : ''}
+                                    {snippet || 'Página vacía'}
+                                  </Text>
+                                </View>
+                                <ChevronRight
+                                  size={14}
+                                  color={theme.textMuted}
+                                  strokeWidth={2}
+                                />
+                              </Pressable>
+                            );
+                          })}
+                        </View>
+                      ) : (
+                        <Text style={[styles.subpagesEmpty, { color: theme.textMuted }]}>
+                          Sin subpáginas todavía. Anida documentos dentro de esta página para organizar ideas o especificaciones.
+                        </Text>
+                      )}
+                    </View>
+                  </>
+                )}
               </LiquidGlassCard>
             ) : (
               <LiquidGlassCard style={styles.editorCard} contentStyle={styles.emptyState}>
@@ -1499,6 +1731,19 @@ export default function NotesWorkspaceScreen() {
         deletedPages={deletedPages}
         onRestore={(id) => restorePage(id)}
         onClose={() => setTrashModalOpen(false)}
+      />
+
+      {/* Confirmación de PIN para desactivar protección en una nota */}
+      <NotePinModal
+        visible={removePinModalOpen}
+        title="Quitar PIN de esta nota"
+        subtitle={
+          activePage
+            ? `Confirma tu PIN de 4 dígitos para quitar la protección de "${getNoteDisplayTitle(activePage)}".`
+            : 'Confirma tu PIN de 4 dígitos.'
+        }
+        onVerified={handleConfirmRemovePin}
+        onClose={() => setRemovePinModalOpen(false)}
       />
     </SafeAreaView>
   );
@@ -1728,6 +1973,7 @@ const styles = StyleSheet.create({
   },
   metricsLeftGroup: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 6,
   },
@@ -1742,6 +1988,19 @@ const styles = StyleSheet.create({
   statusChipText: {
     fontSize: 11,
     fontWeight: '700',
+  },
+  pinActiveChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: radii.pill,
+    borderWidth: 1,
+  },
+  pinActiveChipText: {
+    fontSize: 11,
+    fontWeight: '600',
   },
   checklistBadge: {
     paddingHorizontal: 9,
@@ -1817,9 +2076,15 @@ const styles = StyleSheet.create({
     flex: 1,
     gap: 2,
   },
+  subpageTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
   subpageCardTitle: {
     fontSize: 13,
     fontWeight: '700',
+    flexShrink: 1,
   },
   subpageCardMeta: {
     fontSize: 11,

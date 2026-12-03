@@ -9,6 +9,7 @@ import {
   loadBlocksForPage,
   serializeBlocksToMarkdown,
 } from './noteBlocks';
+import { isNotePinLocked } from './notePinLock';
 
 export interface NoteTreeNode {
   page: NotePageRecord;
@@ -295,6 +296,20 @@ export function buildSearchHits(
     const titleNorm = normalizeSearchText(normalizeEditableNoteTitle(page.title));
     const matchedInTitle =
       tokens.length > 0 && tokens.some((tok) => titleNorm.includes(tok));
+
+    const isLocked = isNotePinLocked(page);
+    if (isLocked) {
+      return {
+        page,
+        breadcrumb,
+        matchedInTitle,
+        snippetParts: {
+          before: 'Contenido protegido con PIN',
+          match: '',
+          after: '',
+        },
+      };
+    }
 
     const bodyText = [
       getNotePreviewText(page),

@@ -9,8 +9,10 @@ import {
   Switch,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type {
   UniversityCourseRecord,
   UniversityEvaluationRecord,
@@ -92,7 +94,26 @@ export const UniversityEvaluationModal: React.FC<
   onDelete,
 }) => {
   const { theme, isDark } = useTheme();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const isEditing = Boolean(evaluation);
+  const isNarrowScreen = windowWidth < 360;
+
+  const topBackdropPad = Math.max(insets.top + 8, spacing.md);
+  const bottomBackdropPad = Math.max(
+    insets.bottom + 8,
+    Platform.OS === 'ios' ? spacing.xl : spacing.lg
+  );
+  const availableViewportHeight = Math.max(
+    320,
+    windowHeight - topBackdropPad - bottomBackdropPad - 12
+  );
+  const sheetMaxHeight = Math.min(
+    Math.round(windowHeight * 0.9),
+    availableViewportHeight
+  );
+  // Reserva segura para header (~52) + footer (~58) + paddings/gaps (~66)
+  const scrollMaxHeight = Math.max(150, sheetMaxHeight - 182);
 
   const [courseId, setCourseId] = useState('');
   const [title, setTitle] = useState('');
@@ -264,6 +285,8 @@ export const UniversityEvaluationModal: React.FC<
         style={[
           styles.backdrop,
           {
+            paddingTop: topBackdropPad,
+            paddingBottom: bottomBackdropPad,
             backgroundColor: isDark
               ? 'rgba(5, 7, 10, 0.74)'
               : 'rgba(15, 17, 21, 0.30)',
@@ -275,7 +298,7 @@ export const UniversityEvaluationModal: React.FC<
         <LiquidGlassCard
           variant="floating"
           intensity={85}
-          style={styles.sheetContainer}
+          style={[styles.sheetContainer, { maxHeight: sheetMaxHeight }]}
           contentStyle={styles.sheetContent}
         >
           <View style={styles.headerRow}>
@@ -312,8 +335,11 @@ export const UniversityEvaluationModal: React.FC<
           </View>
 
           <ScrollView
-            showsVerticalScrollIndicator={false}
+            style={[styles.formScrollView, { maxHeight: scrollMaxHeight }]}
+            showsVerticalScrollIndicator
+            nestedScrollEnabled
             keyboardShouldPersistTaps="handled"
+            keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
             contentContainerStyle={styles.formBody}
           >
             {/* Selector de Ramo */}
@@ -461,7 +487,12 @@ export const UniversityEvaluationModal: React.FC<
 
             {/* Ventana de fechas inicio -> término */}
             <View style={styles.fieldGroup}>
-              <View style={styles.dateGrid}>
+              <View
+                style={[
+                  styles.dateGrid,
+                  isNarrowScreen && styles.dateGridStacked,
+                ]}
+              >
                 {renderDateField(
                   'Fecha inicio',
                   startDate,
@@ -710,7 +741,7 @@ export const UniversityEvaluationModal: React.FC<
             ) : null}
           </ScrollView>
 
-          <View style={styles.footerRow}>
+          <View style={[styles.footerRow, { borderTopColor: theme.divider }]}>
             {isEditing && evaluation && onDelete ? (
               <Pressable
                 onPress={() => {
@@ -807,6 +838,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing.sm,
+    flexShrink: 0,
   },
   headerLeft: {
     flexDirection: 'row',
@@ -834,9 +866,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  formScrollView: {
+    flexShrink: 1,
+    minHeight: 0,
+  },
   formBody: {
     gap: spacing.md,
-    paddingBottom: 4,
+    paddingBottom: spacing.sm,
   },
   fieldGroup: {
     gap: 6,
@@ -915,8 +951,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: spacing.sm,
   },
+  dateGridStacked: {
+    flexDirection: 'column',
+  },
   dateCol: {
     flex: 1,
+    minWidth: 0,
     gap: 6,
   },
   rangePreview: {
@@ -1014,7 +1054,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing.sm,
-    paddingTop: 4,
+    paddingTop: spacing.sm,
+    borderTopWidth: 1,
+    flexShrink: 0,
   },
   footerRight: {
     flexDirection: 'row',

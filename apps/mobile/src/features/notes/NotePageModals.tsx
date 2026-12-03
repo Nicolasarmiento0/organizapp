@@ -12,6 +12,7 @@ import {
 import type { NotePageRecord } from '@organiza/shared/schema';
 import {
   Folder,
+  Lock,
   RotateCcw,
   Search,
   Trash2,
@@ -26,6 +27,7 @@ import {
   resolveNoteIcon,
   type NoteIconCategory,
 } from './noteIcons';
+import { isNotePinLocked } from './notePinLock';
 import {
   buildNoteTree,
   flattenNoteTree,
@@ -363,6 +365,9 @@ export const NoteMoveModal: React.FC<NoteMoveModalProps> = ({
                     >
                       {getNoteDisplayTitle(dest)}
                     </Text>
+                    {isNotePinLocked(dest) ? (
+                      <Lock size={12} color={theme.textMuted} />
+                    ) : null}
                   </Pressable>
                 );
               })}
@@ -437,6 +442,9 @@ export const NoteTrashModal: React.FC<NoteTrashModalProps> = ({
                       >
                         {getNoteDisplayTitle(item)}
                       </Text>
+                      {isNotePinLocked(item) ? (
+                        <Lock size={12} color={theme.textMuted} />
+                      ) : null}
                       <Pressable
                         onPress={() => onRestore(item.id)}
                         style={[
