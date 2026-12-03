@@ -10,8 +10,13 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
-import type { TaskRecord } from '@organiza/shared/schema';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import type {
+  TaskRecord,
+  UniversityCourseColor,
+  UniversityCourseRecord,
+  UniversityEvaluationRecord,
+} from '@organiza/shared/schema';
 import {
   AlarmSleep,
   Bell,
@@ -57,6 +62,18 @@ import {
   type SmartListKey,
   type SnoozePreset,
 } from '../../src/features/reminders';
+import {
+  UniversityActiveTodayCard,
+  UniversityBoardView,
+  UniversityCalendarView,
+  UniversityCourseModal,
+  UniversityEvaluationModal,
+  getEvaluationTemporalInfo,
+  useUniversityManager,
+  type UniversityEvaluationSavePayload,
+  type UniversityStatusFilter,
+  type UniversityViewMode,
+} from '../../src/features/university';
 
 const QUICK_PRESETS: Array<{ key: QuickDatePreset; label: string }> = [
   { key: 'none', label: 'Sin aviso' },
@@ -86,11 +103,16 @@ const SMART_LIST_HEADERS: Record<
     title: 'Con Bandera y Urgentes',
     emptyText: 'No hay recordatorios urgentes o marcados con bandera.',
   },
+  university: {
+    title: 'Universidad · Evaluaciones',
+    emptyText: 'Aún no registras ramos ni evaluaciones académicas.',
+  },
 };
 
 export default function RemindersScreen() {
   const { theme } = useTheme();
   const router = useRouter();
+  const params = useLocalSearchParams<{ tab?: string }>();
   const { width } = useWindowDimensions();
   const isCompactHeader = width < 768;
   const isVeryNarrow = width < 360;
@@ -109,7 +131,17 @@ export default function RemindersScreen() {
     snoozeReminder,
   } = useRemindersManager(activeUserId);
 
-  const [activeList, setActiveList] = useState<SmartListKey>('today');
+  const university = useUniversityManager(activeUserId);
+
+  const [activeList, setActiveList] = useState<SmartListKey>(() =>
+    params.tab === 'university' ? 'university' : 'today'
+  );
+
+  useEffect(() => {
+    if (params.tab === 'university') {
+      setActiveList('university');
+    }
+  }, [params.tab]);
   const [quickTitle, setQuickTitle] = useState('');
   const [quickPreset, setQuickPreset] = useState<QuickDatePreset>('30m');
   const [quickFlagged, setQuickFlagged] = useState(false);
@@ -128,6 +160,24 @@ export default function RemindersScreen() {
   );
   const [feedbackToast, setFeedbackToast] = useState<string | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Estado de modales, búsqueda, filtros y vista del bloque Universidad
+  const [uniViewMode, setUniViewMode] = useState<UniversityViewMode>('board');
+  const [uniSearchQuery, setUniSearchQuery] = useState('');
+  const [uniStatusFilter, setUniStatusFilter] =
+    useState<UniversityStatusFilter>('all');
+  const [courseModalVisible, setCourseModalVisible] = useState(false);
+  const [editingCourse, setEditingCourse] =
+    useState<UniversityCourseRecord | null>(null);
+  const [evalModalVisible, setEvalModalVisible] = useState(false);
+  const [editingEvaluation, setEditingEvaluation] =
+    useState<UniversityEvaluationRecord | null>(null);
+  const [defaultEvalCourseId, setDefaultEvalCourseId] = useState<string | null>(
+    null
+  );
+  const [defaultEvalDateKey, setDefaultEvalDateKey] = useState<string | null>(
+    null
+  );
 
   // Estado Web Push (PWA)
   const [pushSnapshot, setPushSnapshot] = useState<WebPushSnapshot | null>(
@@ -251,6 +301,61 @@ export default function RemindersScreen() {
     return groupScheduledTasks(tasks, todayKey, nowMs);
   }, [activeList, tasks, todayKey, nowMs]);
 
+  const matchesUniFilter = (
+    ev: UniversityEvaluationRecord,
+    courseName: string
+  ): boolean => {
+    if (uniStatusFilter === 'pending' && ev.status !== 'pending') return false;
+    if (uniStatusFilter === 'in_progress' && ev.status !== 'in_progress') {
+      return false;
+    }
+    if (uniStatusFilter === 'completed' && ev.status !== 'completed') {
+      return false;
+    }
+    if (uniStatusFilter === 'active_today') {
+      if (ev.status === 'completed') return false;
+      const temp = getEvaluationTemporalInfo(ev, todayKey);
+      if (temp.kind !== 'active_today') return false;
+    }
+    const q = uniSearchQuery.trim().toLowerCase();
+    if (q) {
+      const hay = `${ev.title} ${ev.notes ?? ''} ${courseName}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  };
+
+  const filteredUniSummaries = useMemo(() => {
+    const hasFilter =
+      uniStatusFilter !== 'all' || uniSearchQuery.trim().length > 0;
+    if (!hasFilter) return university.courseSummaries;
+    return university.courseSummaries.map((summary) => {
+      const filteredEvals = summary.evaluations.filter((ev) =>
+        matchesUniFilter(ev, summary.course.name)
+      );
+      return {
+        ...summary,
+        evaluations: filteredEvals,
+      };
+    });
+  }, [university.courseSummaries, uniStatusFilter, uniSearchQuery, todayKey]);
+
+  const filteredUniEvaluations = useMemo(() => {
+    const hasFilter =
+      uniStatusFilter !== 'all' || uniSearchQuery.trim().length > 0;
+    if (!hasFilter) return university.activeEvaluations;
+    return university.activeEvaluations.filter((ev) => {
+      const courseName = university.courseById.get(ev.courseId)?.name ?? '';
+      return matchesUniFilter(ev, courseName);
+    });
+  }, [
+    university.activeEvaluations,
+    university.courseById,
+    uniStatusFilter,
+    uniSearchQuery,
+    todayKey,
+  ]);
+
   const handleQuickCreate = () => {
     const clean = quickTitle.trim();
     if (!clean) return;
@@ -277,7 +382,73 @@ export default function RemindersScreen() {
     setQuickFlagged(false);
   };
 
+  const openNewCourseModal = () => {
+    setEditingCourse(null);
+    setCourseModalVisible(true);
+  };
+
+  const openEditCourseModal = (course: UniversityCourseRecord) => {
+    setEditingCourse(course);
+    setCourseModalVisible(true);
+  };
+
+  const openNewEvaluationModal = (
+    courseId?: string | null,
+    dateKey?: string | null
+  ) => {
+    if (university.activeCourses.length === 0) {
+      openNewCourseModal();
+      return;
+    }
+    setEditingEvaluation(null);
+    setDefaultEvalCourseId(courseId ?? university.activeCourses[0]?.id ?? null);
+    setDefaultEvalDateKey(dateKey ?? null);
+    setEvalModalVisible(true);
+  };
+
+  const openEditEvaluationModal = (evaluation: UniversityEvaluationRecord) => {
+    setEditingEvaluation(evaluation);
+    setDefaultEvalCourseId(evaluation.courseId);
+    setDefaultEvalDateKey(null);
+    setEvalModalVisible(true);
+  };
+
+  const handleSaveCourse = (payload: {
+    name: string;
+    color: UniversityCourseColor;
+  }) => {
+    if (editingCourse) {
+      university.updateCourse(editingCourse.id, payload);
+      showToast(`Ramo "${payload.name}" actualizado`);
+    } else {
+      university.createCourse(payload);
+      showToast(`Ramo "${payload.name}" creado`);
+    }
+  };
+
+  const handleSaveEvaluation = (payload: UniversityEvaluationSavePayload) => {
+    if (editingEvaluation) {
+      university.updateEvaluation(editingEvaluation.id, payload);
+      showToast(
+        payload.status === 'completed'
+          ? 'Evaluación completada · Avisos diarios detenidos'
+          : `Evaluación "${payload.title}" actualizada`
+      );
+    } else {
+      university.createEvaluation(payload);
+      showToast(
+        payload.reminderEnabled
+          ? `Evaluación creada · Aviso diario ${payload.reminderTime}`
+          : `Evaluación "${payload.title}" creada`
+      );
+    }
+  };
+
   const openCreateModal = () => {
+    if (activeList === 'university') {
+      openNewEvaluationModal();
+      return;
+    }
     setEditingTask(null);
     setEditorVisible(true);
   };
@@ -527,14 +698,31 @@ export default function RemindersScreen() {
           onDismiss={() => setShowIosGuide(false)}
         />
 
-        {/* Listas Inteligentes Superiores (Smart Lists 2x2 Liquid Glass) */}
+        {/* Listas Inteligentes Superiores (Smart Lists + Universidad) */}
         <SmartListsGrid
           activeList={activeList}
           onSelectList={setActiveList}
           counts={counts}
+          universityPendingCount={
+            university.stats.pendingCount + university.stats.inProgressCount
+          }
+          universityActiveTodayCount={university.stats.activeTodayCount}
         />
 
-        {/* Captura rápida inline */}
+        {/* Sugerencia #4: Evaluaciones universitarias activas hoy dentro de la vista "Hoy" */}
+        {activeList === 'today' && university.activeTodayEvaluations.length > 0 ? (
+          <UniversityActiveTodayCard
+            items={university.activeTodayEvaluations}
+            onCompleteEvaluation={(evalId) => {
+              university.setEvaluationStatus(evalId, 'completed');
+              showToast('Evaluación completada · Avisos diarios detenidos');
+            }}
+            onOpenUniversityTab={() => setActiveList('university')}
+          />
+        ) : null}
+
+        {/* Captura rápida inline (oculta en vista Universidad) */}
+        {activeList !== 'university' ? (
         <LiquidGlassCard variant="solid" noPadding style={styles.quickCard}>
           <View style={styles.quickRow}>
             <TextInput
@@ -628,6 +816,7 @@ export default function RemindersScreen() {
             })}
           </View>
         </LiquidGlassCard>
+        ) : null}
 
         {/* Controles de la vista maestra "Todos" */}
         {activeList === 'all' ? (
@@ -742,6 +931,186 @@ export default function RemindersScreen() {
           </View>
         ) : null}
 
+        {/* Bloque Universidad estilo Notion (Tablero Por Ramo + Calendario) */}
+        {activeList === 'university' ? (
+          <UniversityBoardView
+            todayKey={todayKey}
+            viewMode={uniViewMode}
+            onChangeViewMode={setUniViewMode}
+            courseSummaries={filteredUniSummaries}
+            archivedCourses={university.archivedCourses}
+            stats={university.stats}
+            onPressNewCourse={openNewCourseModal}
+            onPressEditCourse={openEditCourseModal}
+            onRestoreArchivedCourse={(courseId) => {
+              university.toggleArchiveCourse(courseId);
+              showToast('Ramo restaurado al tablero');
+            }}
+            onPressNewEvaluation={(courseId) => openNewEvaluationModal(courseId)}
+            onPressEditEvaluation={openEditEvaluationModal}
+            onCycleEvaluationStatus={(evalId) => {
+              const before = university.evaluations.find((e) => e.id === evalId);
+              university.cycleEvaluationStatus(evalId);
+              if (before?.status === 'in_progress') {
+                showToast('Completado · Notificaciones diarias detenidas');
+              } else if (before?.status === 'pending') {
+                showToast('Estado cambiado a En proceso');
+              } else {
+                showToast('Estado cambiado a Pendiente');
+              }
+            }}
+            onQuickCompleteEvaluation={(evalId) => {
+              university.setEvaluationStatus(evalId, 'completed');
+              showToast('Completado · Notificaciones diarias detenidas');
+            }}
+            onSeedStarterCourses={() => {
+              university.seedStarterCourses();
+              showToast('4 ramos iniciales creados');
+            }}
+            headerToolbarExtra={
+              university.activeCourses.length > 0 ? (
+                <View style={styles.masterFiltersBlock}>
+                  <View
+                    style={[
+                      styles.searchBar,
+                      {
+                        backgroundColor: theme.card,
+                        borderColor: theme.glassBorder,
+                      },
+                    ]}
+                  >
+                    <Search
+                      size={15}
+                      color={theme.textMuted}
+                      strokeWidth={1.8}
+                    />
+                    <TextInput
+                      value={uniSearchQuery}
+                      onChangeText={setUniSearchQuery}
+                      placeholder="Buscar evaluación, ramo o notas..."
+                      placeholderTextColor={theme.textMuted}
+                      style={[
+                        styles.searchInput,
+                        { color: theme.textPrimary },
+                      ]}
+                    />
+                    {uniSearchQuery ? (
+                      <Pressable
+                        onPress={() => setUniSearchQuery('')}
+                        hitSlop={8}
+                      >
+                        <X size={15} color={theme.textMuted} strokeWidth={2} />
+                      </Pressable>
+                    ) : null}
+                  </View>
+
+                  <View style={styles.filtersRow}>
+                    {(
+                      [
+                        { key: 'all', label: 'Todas' },
+                        { key: 'active_today', label: 'En fecha hoy' },
+                        { key: 'pending', label: 'Pendientes' },
+                        { key: 'in_progress', label: 'En proceso' },
+                        { key: 'completed', label: 'Completadas' },
+                      ] as const
+                    ).map((f) => {
+                      const active = uniStatusFilter === f.key;
+                      return (
+                        <Pressable
+                          key={f.key}
+                          onPress={() => setUniStatusFilter(f.key)}
+                          style={[
+                            styles.filterPill,
+                            {
+                              backgroundColor: active
+                                ? theme.accentPrimary
+                                : theme.card,
+                              borderColor: active
+                                ? theme.accentPrimary
+                                : theme.glassBorder,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.filterText,
+                              {
+                                color: active
+                                  ? theme.accentPrimaryText
+                                  : theme.textSecondary,
+                              },
+                            ]}
+                          >
+                            {f.label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+
+                    {(uniStatusFilter !== 'all' ||
+                      uniSearchQuery.trim().length > 0) ? (
+                      <Pressable
+                        onPress={() => {
+                          setUniStatusFilter('all');
+                          setUniSearchQuery('');
+                        }}
+                        style={[
+                          styles.filterPill,
+                          {
+                            backgroundColor: theme.pillBg,
+                            borderColor: theme.glassBorder,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.filterText,
+                            { color: theme.textSecondary },
+                          ]}
+                        >
+                          Limpiar
+                        </Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
+                </View>
+              ) : null
+            }
+            renderCalendarView={() => (
+              <UniversityCalendarView
+                todayKey={todayKey}
+                courses={university.activeCourses}
+                courseById={university.courseById}
+                evaluations={filteredUniEvaluations}
+                onPressEvaluation={openEditEvaluationModal}
+                onCycleEvaluationStatus={(evalId) => {
+                  const before = university.evaluations.find(
+                    (e) => e.id === evalId
+                  );
+                  university.cycleEvaluationStatus(evalId);
+                  if (before?.status === 'in_progress') {
+                    showToast('Completado · Notificaciones diarias detenidas');
+                  } else if (before?.status === 'pending') {
+                    showToast('Estado cambiado a En proceso');
+                  } else {
+                    showToast('Estado cambiado a Pendiente');
+                  }
+                }}
+                onQuickCompleteEvaluation={(evalId) => {
+                  university.setEvaluationStatus(evalId, 'completed');
+                  showToast('Completado · Notificaciones diarias detenidas');
+                }}
+                onPressAddForDate={(dateKey) =>
+                  openNewEvaluationModal(
+                    university.activeCourses[0]?.id ?? null,
+                    dateKey
+                  )
+                }
+              />
+            )}
+          />
+        ) : (
+        <>
         {/* Encabezado contextual de la lista activa */}
         <View style={styles.sectionHeaderRow}>
           <View>
@@ -851,6 +1220,8 @@ export default function RemindersScreen() {
             )}
           </View>
         )}
+        </>
+        )}
       </ScrollView>
 
       <ReminderEditorModal
@@ -874,6 +1245,42 @@ export default function RemindersScreen() {
         onOpenCustomEditor={(target) => {
           setSnoozeTargetTask(null);
           openEditModal(target);
+        }}
+      />
+
+      <UniversityCourseModal
+        visible={courseModalVisible}
+        course={editingCourse}
+        onClose={() => {
+          setCourseModalVisible(false);
+          setEditingCourse(null);
+        }}
+        onSave={handleSaveCourse}
+        onToggleArchive={(courseId) => {
+          university.toggleArchiveCourse(courseId);
+          showToast('Estado de archivo actualizado');
+        }}
+        onDelete={(courseId) => {
+          university.deleteCourse(courseId);
+          showToast('Ramo eliminado');
+        }}
+      />
+
+      <UniversityEvaluationModal
+        visible={evalModalVisible}
+        courses={university.activeCourses}
+        evaluation={editingEvaluation}
+        defaultCourseId={defaultEvalCourseId}
+        defaultDateKey={defaultEvalDateKey}
+        onClose={() => {
+          setEvalModalVisible(false);
+          setEditingEvaluation(null);
+          setDefaultEvalDateKey(null);
+        }}
+        onSave={handleSaveEvaluation}
+        onDelete={(evalId) => {
+          university.deleteEvaluation(evalId);
+          showToast('Evaluación eliminada');
         }}
       />
 

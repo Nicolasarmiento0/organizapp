@@ -7,6 +7,8 @@ import type {
   WorkBlockRecord,
   ShiftTemplateRecord,
   NotePageRecord,
+  UniversityCourseRecord,
+  UniversityEvaluationRecord,
   SyncChangeset,
   SyncBatchResponse,
 } from '@organiza/shared/schema';
@@ -179,6 +181,19 @@ export interface LocalDatabaseEngine {
   searchNotePages(query: string, limit?: number): NotePageRecord[];
   upsertNotePage(record: NotePageRecord): void;
   updateNotePage(id: string, patch: Partial<NotePageRecord>): void;
+
+  getUniversityCourses(includeArchived?: boolean): UniversityCourseRecord[];
+  getUniversityCourseById(id: string): UniversityCourseRecord | undefined;
+  upsertUniversityCourse(record: UniversityCourseRecord): void;
+  updateUniversityCourse(id: string, patch: Partial<UniversityCourseRecord>): void;
+
+  getUniversityEvaluations(): UniversityEvaluationRecord[];
+  getUniversityEvaluationById(id: string): UniversityEvaluationRecord | undefined;
+  upsertUniversityEvaluation(record: UniversityEvaluationRecord): void;
+  updateUniversityEvaluation(
+    id: string,
+    patch: Partial<UniversityEvaluationRecord>
+  ): void;
 
   getDirtyChangeset(): SyncChangeset;
   countDirtyRecords(): number;

@@ -401,3 +401,79 @@ export async function verifyReminderActionToken(
     return null;
   }
 }
+
+export async function signUniversityActionToken(
+  secret: string,
+  evaluationId: string,
+  userId: string,
+  ttlSeconds = 72 * 3600
+): Promise<string> {
+  const exp = Math.floor(Date.now() / 1000) + ttlSeconds;
+  const payloadB64 = base64UrlEncode(
+    textEncoder.encode(
+      JSON.stringify({ kind: 'university_eval', evaluationId, userId, exp })
+    )
+  );
+  const sig = await hmacSha256(
+    textEncoder.encode(secret),
+    textEncoder.encode(payloadB64)
+  );
+  return `${payloadB64}.${base64UrlEncode(sig)}`;
+}
+
+export async function verifyUniversityActionToken(
+  secret: string,
+  token: string
+): Promise<{ evaluationId: string; userId: string } | null> {
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [payloadB64, sigB64] = parts;
+  if (!payloadB64 || !sigB64) return null;
+
+  let providedSig: Uint8Array<ArrayBuffer>;
+  try {
+    providedSig = base64UrlDecode(sigB64);
+  } catch {
+    return null;
+  }
+
+  const expectedSig = await hmacSha256(
+    textEncoder.encode(secret),
+    textEncoder.encode(payloadB64)
+  );
+
+  if (providedSig.byteLength !== expectedSig.byteLength) {
+    return null;
+  }
+
+  let diff = 0;
+  for (let i = 0; i < expectedSig.byteLength; i += 1) {
+    diff |= providedSig[i]! ^ expectedSig[i]!;
+  }
+  if (diff !== 0) return null;
+
+  try {
+    const parsed = JSON.parse(
+      new TextDecoder().decode(base64UrlDecode(payloadB64))
+    ) as {
+      kind?: unknown;
+      evaluationId?: unknown;
+      userId?: unknown;
+      exp?: unknown;
+    };
+    if (
+      parsed.kind !== 'university_eval' ||
+      typeof parsed.evaluationId !== 'string' ||
+      typeof parsed.userId !== 'string' ||
+      typeof parsed.exp !== 'number'
+    ) {
+      return null;
+    }
+    if (parsed.exp < Math.floor(Date.now() / 1000)) {
+      return null;
+    }
+    return { evaluationId: parsed.evaluationId, userId: parsed.userId };
+  } catch {
+    return null;
+  }
+}

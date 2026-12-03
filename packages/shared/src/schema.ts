@@ -309,6 +309,87 @@ export const pushSubscriptions = sqliteTable(
 
 /**
  * ============================================================================
+ * 5c. BLOQUE UNIVERSIDAD ESTILO NOTION (Ramos & Evaluaciones con Aviso Diario)
+ * ============================================================================
+ */
+export type UniversityCourseColor =
+  | 'rose'
+  | 'amber'
+  | 'sand'
+  | 'peach'
+  | 'blue'
+  | 'emerald'
+  | 'purple';
+
+export type UniversityEvaluationStatus = 'pending' | 'in_progress' | 'completed';
+
+export const universityCourses = sqliteTable(
+  'university_courses',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id').notNull(),
+    name: text('name').notNull(),
+    color: text('color').$type<UniversityCourseColor>().notNull().default('sand'),
+    sortOrder: integer('sort_order').notNull().default(0),
+    isArchived: integer('is_archived', { mode: 'boolean' }).notNull().default(false),
+    isDirty: integer('is_dirty', { mode: 'boolean' }).notNull().default(true),
+    deletedAt: integer('deleted_at'),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [
+    index('idx_university_courses_user_updated').on(table.userId, table.updatedAt),
+    index('idx_university_courses_dirty').on(table.isDirty),
+  ]
+);
+
+export const universityEvaluations = sqliteTable(
+  'university_evaluations',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id').notNull(),
+    courseId: text('course_id').notNull(),
+    title: text('title').notNull(),
+    status: text('status')
+      .$type<UniversityEvaluationStatus>()
+      .notNull()
+      .default('pending'),
+    startDate: text('start_date').notNull(), // YYYY-MM-DD
+    endDate: text('end_date').notNull(), // YYYY-MM-DD
+    reminderEnabled: integer('reminder_enabled', { mode: 'boolean' })
+      .notNull()
+      .default(true),
+    reminderTime: text('reminder_time').notNull().default('09:00'), // HH:mm hora local
+    notifyLastDayEvening: integer('notify_last_day_evening', { mode: 'boolean' })
+      .notNull()
+      .default(true),
+    timezone: text('timezone').notNull().default('America/Santiago'),
+    lastNotifiedDate: text('last_notified_date'), // YYYY-MM-DD
+    lastEveningNotifiedDate: text('last_evening_notified_date'), // YYYY-MM-DD
+    notes: text('notes'),
+    completedAt: integer('completed_at'),
+    sortOrder: integer('sort_order').notNull().default(0),
+    isDirty: integer('is_dirty', { mode: 'boolean' }).notNull().default(true),
+    deletedAt: integer('deleted_at'),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [
+    index('idx_university_evals_user_updated').on(table.userId, table.updatedAt),
+    index('idx_university_evals_course').on(table.courseId),
+    index('idx_university_evals_pending_dates').on(
+      table.status,
+      table.reminderEnabled,
+      table.startDate,
+      table.endDate,
+      table.deletedAt
+    ),
+    index('idx_university_evals_dirty').on(table.isDirty),
+  ]
+);
+
+/**
+ * ============================================================================
  * 6. METADATOS LOCALES DE SINCRONIZACIÓN (Expo SQLite Local Engine)
  * ============================================================================
  */
@@ -347,6 +428,12 @@ export type NewShiftTemplateRecord = typeof shiftTemplates.$inferInsert;
 export type NotePageRecord = typeof notePages.$inferSelect;
 export type NewNotePageRecord = typeof notePages.$inferInsert;
 
+export type UniversityCourseRecord = typeof universityCourses.$inferSelect;
+export type NewUniversityCourseRecord = typeof universityCourses.$inferInsert;
+
+export type UniversityEvaluationRecord = typeof universityEvaluations.$inferSelect;
+export type NewUniversityEvaluationRecord = typeof universityEvaluations.$inferInsert;
+
 export interface SyncChangeset {
   tasks: TaskRecord[];
   habits: HabitRecord[];
@@ -355,6 +442,8 @@ export interface SyncChangeset {
   workBlocks: WorkBlockRecord[];
   shiftTemplates: ShiftTemplateRecord[];
   notePages: NotePageRecord[];
+  universityCourses?: UniversityCourseRecord[];
+  universityEvaluations?: UniversityEvaluationRecord[];
 }
 
 export interface SyncPushRequest {
@@ -520,6 +609,48 @@ export const LOCAL_SQLITE_BOOTSTRAP_SQL: readonly string[] = [
   `CREATE INDEX IF NOT EXISTS idx_note_pages_dirty ON note_pages(is_dirty);`,
   `CREATE INDEX IF NOT EXISTS idx_note_pages_parent ON note_pages(parent_id);`,
 
+  `CREATE TABLE IF NOT EXISTS university_courses (
+    id TEXT PRIMARY KEY NOT NULL,
+    user_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    color TEXT NOT NULL DEFAULT 'sand',
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    is_archived INTEGER NOT NULL DEFAULT 0,
+    is_dirty INTEGER NOT NULL DEFAULT 1,
+    deleted_at INTEGER,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );`,
+  `CREATE INDEX IF NOT EXISTS idx_university_courses_user_updated ON university_courses(user_id, updated_at);`,
+  `CREATE INDEX IF NOT EXISTS idx_university_courses_dirty ON university_courses(is_dirty);`,
+
+  `CREATE TABLE IF NOT EXISTS university_evaluations (
+    id TEXT PRIMARY KEY NOT NULL,
+    user_id TEXT NOT NULL,
+    course_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    start_date TEXT NOT NULL,
+    end_date TEXT NOT NULL,
+    reminder_enabled INTEGER NOT NULL DEFAULT 1,
+    reminder_time TEXT NOT NULL DEFAULT '09:00',
+    notify_last_day_evening INTEGER NOT NULL DEFAULT 1,
+    timezone TEXT NOT NULL DEFAULT 'America/Santiago',
+    last_notified_date TEXT,
+    last_evening_notified_date TEXT,
+    notes TEXT,
+    completed_at INTEGER,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    is_dirty INTEGER NOT NULL DEFAULT 1,
+    deleted_at INTEGER,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );`,
+  `CREATE INDEX IF NOT EXISTS idx_university_evals_user_updated ON university_evaluations(user_id, updated_at);`,
+  `CREATE INDEX IF NOT EXISTS idx_university_evals_course ON university_evaluations(course_id);`,
+  `CREATE INDEX IF NOT EXISTS idx_university_evals_pending_dates ON university_evaluations(status, reminder_enabled, start_date, end_date, deleted_at);`,
+  `CREATE INDEX IF NOT EXISTS idx_university_evals_dirty ON university_evaluations(is_dirty);`,
+
   `CREATE TABLE IF NOT EXISTS sync_meta (
     key TEXT PRIMARY KEY NOT NULL,
     value TEXT NOT NULL,
@@ -611,4 +742,50 @@ export const LOCAL_SQLITE_MIGRATION_V6_SQL: readonly string[] = [
   );`,
   `CREATE INDEX IF NOT EXISTS idx_shift_templates_user_updated ON shift_templates(user_id, updated_at);`,
   `CREATE INDEX IF NOT EXISTS idx_shift_templates_dirty ON shift_templates(is_dirty);`,
+];
+
+/**
+ * Sentencias de migración incremental V7 (Bloque Universidad estilo Notion: ramos y evaluaciones con aviso diario).
+ */
+export const LOCAL_SQLITE_MIGRATION_V7_SQL: readonly string[] = [
+  `CREATE TABLE IF NOT EXISTS university_courses (
+    id TEXT PRIMARY KEY NOT NULL,
+    user_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    color TEXT NOT NULL DEFAULT 'sand',
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    is_archived INTEGER NOT NULL DEFAULT 0,
+    is_dirty INTEGER NOT NULL DEFAULT 1,
+    deleted_at INTEGER,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );`,
+  `CREATE INDEX IF NOT EXISTS idx_university_courses_user_updated ON university_courses(user_id, updated_at);`,
+  `CREATE INDEX IF NOT EXISTS idx_university_courses_dirty ON university_courses(is_dirty);`,
+  `CREATE TABLE IF NOT EXISTS university_evaluations (
+    id TEXT PRIMARY KEY NOT NULL,
+    user_id TEXT NOT NULL,
+    course_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    start_date TEXT NOT NULL,
+    end_date TEXT NOT NULL,
+    reminder_enabled INTEGER NOT NULL DEFAULT 1,
+    reminder_time TEXT NOT NULL DEFAULT '09:00',
+    notify_last_day_evening INTEGER NOT NULL DEFAULT 1,
+    timezone TEXT NOT NULL DEFAULT 'America/Santiago',
+    last_notified_date TEXT,
+    last_evening_notified_date TEXT,
+    notes TEXT,
+    completed_at INTEGER,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    is_dirty INTEGER NOT NULL DEFAULT 1,
+    deleted_at INTEGER,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );`,
+  `CREATE INDEX IF NOT EXISTS idx_university_evals_user_updated ON university_evaluations(user_id, updated_at);`,
+  `CREATE INDEX IF NOT EXISTS idx_university_evals_course ON university_evaluations(course_id);`,
+  `CREATE INDEX IF NOT EXISTS idx_university_evals_pending_dates ON university_evaluations(status, reminder_enabled, start_date, end_date, deleted_at);`,
+  `CREATE INDEX IF NOT EXISTS idx_university_evals_dirty ON university_evaluations(is_dirty);`,
 ];

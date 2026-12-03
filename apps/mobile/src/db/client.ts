@@ -7,6 +7,8 @@ import type {
   WorkBlockRecord,
   ShiftTemplateRecord,
   NotePageRecord,
+  UniversityCourseRecord,
+  UniversityEvaluationRecord,
   SyncChangeset,
   SyncBatchResponse,
 } from '@organiza/shared/schema';
@@ -42,6 +44,8 @@ interface CloudCacheState {
   workBlocks: Record<string, WorkBlockRecord>;
   shiftTemplates: Record<string, ShiftTemplateRecord>;
   notePages: Record<string, NotePageRecord>;
+  universityCourses: Record<string, UniversityCourseRecord>;
+  universityEvaluations: Record<string, UniversityEvaluationRecord>;
 }
 
 let memoryState: CloudCacheState = {
@@ -54,11 +58,21 @@ let memoryState: CloudCacheState = {
   workBlocks: {},
   shiftTemplates: {},
   notePages: {},
+  universityCourses: {},
+  universityEvaluations: {},
 };
 
 function createEmptyCollections(): Pick<
   CloudCacheState,
-  'tasks' | 'habits' | 'habitLogs' | 'habitRewards' | 'workBlocks' | 'shiftTemplates' | 'notePages'
+  | 'tasks'
+  | 'habits'
+  | 'habitLogs'
+  | 'habitRewards'
+  | 'workBlocks'
+  | 'shiftTemplates'
+  | 'notePages'
+  | 'universityCourses'
+  | 'universityEvaluations'
 > {
   return {
     tasks: {},
@@ -68,6 +82,8 @@ function createEmptyCollections(): Pick<
     workBlocks: {},
     shiftTemplates: {},
     notePages: {},
+    universityCourses: {},
+    universityEvaluations: {},
   };
 }
 
@@ -140,6 +156,39 @@ function normalizeShiftTemplateRecord(raw: ShiftTemplateRecord): ShiftTemplateRe
     color: raw.color || '#7C3AED',
     alertMinutesBefore: raw.alertMinutesBefore ?? null,
     locationOrLink: raw.locationOrLink ?? null,
+    sortOrder: raw.sortOrder ?? 0,
+  };
+}
+
+function normalizeUniversityCourseRecord(
+  raw: UniversityCourseRecord
+): UniversityCourseRecord {
+  return {
+    ...raw,
+    color: raw.color || 'sand',
+    sortOrder: raw.sortOrder ?? 0,
+    isArchived: Boolean(raw.isArchived),
+  };
+}
+
+function normalizeUniversityEvaluationRecord(
+  raw: UniversityEvaluationRecord
+): UniversityEvaluationRecord {
+  return {
+    ...raw,
+    status: raw.status || 'pending',
+    reminderEnabled:
+      raw.reminderEnabled !== undefined ? Boolean(raw.reminderEnabled) : true,
+    reminderTime: raw.reminderTime || '09:00',
+    notifyLastDayEvening:
+      raw.notifyLastDayEvening !== undefined
+        ? Boolean(raw.notifyLastDayEvening)
+        : true,
+    timezone: raw.timezone || 'America/Santiago',
+    lastNotifiedDate: raw.lastNotifiedDate ?? null,
+    lastEveningNotifiedDate: raw.lastEveningNotifiedDate ?? null,
+    notes: raw.notes ?? null,
+    completedAt: raw.completedAt ?? null,
     sortOrder: raw.sortOrder ?? 0,
   };
 }
@@ -274,6 +323,20 @@ export const localStore: LocalDatabaseEngine = {
         ...remoteNote,
         isDirty: false,
       });
+    }
+    for (const remoteCourse of response.changes.universityCourses ?? []) {
+      nextCollections.universityCourses[remoteCourse.id] =
+        normalizeUniversityCourseRecord({
+          ...remoteCourse,
+          isDirty: false,
+        });
+    }
+    for (const remoteEval of response.changes.universityEvaluations ?? []) {
+      nextCollections.universityEvaluations[remoteEval.id] =
+        normalizeUniversityEvaluationRecord({
+          ...remoteEval,
+          isDirty: false,
+        });
     }
 
     memoryState = {
@@ -504,6 +567,79 @@ export const localStore: LocalDatabaseEngine = {
     memoryState.notePages[id] = normalizeNotePageRecord({ ...existing, ...patch });
   },
 
+  getUniversityCourses(includeArchived = false): UniversityCourseRecord[] {
+    return Object.values(memoryState.universityCourses)
+      .filter((c) => !c.deletedAt && (includeArchived || !c.isArchived))
+      .map(normalizeUniversityCourseRecord)
+      .sort((a, b) => {
+        if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
+        return a.createdAt - b.createdAt;
+      });
+  },
+
+  getUniversityCourseById(id: string): UniversityCourseRecord | undefined {
+    const found = memoryState.universityCourses[id];
+    return found ? normalizeUniversityCourseRecord(found) : undefined;
+  },
+
+  upsertUniversityCourse(record: UniversityCourseRecord): void {
+    memoryState.universityCourses[record.id] = normalizeUniversityCourseRecord({
+      ...record,
+    });
+  },
+
+  updateUniversityCourse(
+    id: string,
+    patch: Partial<UniversityCourseRecord>
+  ): void {
+    const existing = memoryState.universityCourses[id];
+    if (!existing) return;
+    memoryState.universityCourses[id] = normalizeUniversityCourseRecord({
+      ...existing,
+      ...patch,
+    });
+  },
+
+  getUniversityEvaluations(): UniversityEvaluationRecord[] {
+    return Object.values(memoryState.universityEvaluations)
+      .filter((e) => !e.deletedAt)
+      .map(normalizeUniversityEvaluationRecord)
+      .sort((a, b) => {
+        if (a.startDate !== b.startDate) {
+          return a.startDate.localeCompare(b.startDate);
+        }
+        if (a.endDate !== b.endDate) {
+          return a.endDate.localeCompare(b.endDate);
+        }
+        if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
+        return a.createdAt - b.createdAt;
+      });
+  },
+
+  getUniversityEvaluationById(
+    id: string
+  ): UniversityEvaluationRecord | undefined {
+    const found = memoryState.universityEvaluations[id];
+    return found ? normalizeUniversityEvaluationRecord(found) : undefined;
+  },
+
+  upsertUniversityEvaluation(record: UniversityEvaluationRecord): void {
+    memoryState.universityEvaluations[record.id] =
+      normalizeUniversityEvaluationRecord({ ...record });
+  },
+
+  updateUniversityEvaluation(
+    id: string,
+    patch: Partial<UniversityEvaluationRecord>
+  ): void {
+    const existing = memoryState.universityEvaluations[id];
+    if (!existing) return;
+    memoryState.universityEvaluations[id] = normalizeUniversityEvaluationRecord({
+      ...existing,
+      ...patch,
+    });
+  },
+
   getDirtyChangeset(): SyncChangeset {
     return {
       tasks: Object.values(memoryState.tasks).filter((r) => r.isDirty),
@@ -513,6 +649,12 @@ export const localStore: LocalDatabaseEngine = {
       workBlocks: Object.values(memoryState.workBlocks).filter((r) => r.isDirty),
       shiftTemplates: Object.values(memoryState.shiftTemplates).filter((r) => r.isDirty),
       notePages: Object.values(memoryState.notePages).filter((r) => r.isDirty),
+      universityCourses: Object.values(memoryState.universityCourses).filter(
+        (r) => r.isDirty
+      ),
+      universityEvaluations: Object.values(
+        memoryState.universityEvaluations
+      ).filter((r) => r.isDirty),
     };
   },
 
@@ -525,7 +667,9 @@ export const localStore: LocalDatabaseEngine = {
       dirty.habitRewards.length +
       dirty.workBlocks.length +
       dirty.shiftTemplates.length +
-      dirty.notePages.length
+      dirty.notePages.length +
+      (dirty.universityCourses?.length ?? 0) +
+      (dirty.universityEvaluations?.length ?? 0)
     );
   },
 
@@ -568,6 +712,18 @@ export const localStore: LocalDatabaseEngine = {
     }
     for (const item of sent.notePages) {
       const current = memoryState.notePages[item.id];
+      if (current && current.updatedAt === item.updatedAt) {
+        current.isDirty = false;
+      }
+    }
+    for (const item of sent.universityCourses ?? []) {
+      const current = memoryState.universityCourses[item.id];
+      if (current && current.updatedAt === item.updatedAt) {
+        current.isDirty = false;
+      }
+    }
+    for (const item of sent.universityEvaluations ?? []) {
+      const current = memoryState.universityEvaluations[item.id];
       if (current && current.updatedAt === item.updatedAt) {
         current.isDirty = false;
       }
@@ -689,6 +845,50 @@ export const localStore: LocalDatabaseEngine = {
           ...remoteNote,
           isDirty: false,
         });
+      }
+    }
+
+    for (const remoteCourse of response.changes.universityCourses ?? []) {
+      const localRow = memoryState.universityCourses[remoteCourse.id];
+      if (!localRow) {
+        memoryState.universityCourses[remoteCourse.id] =
+          normalizeUniversityCourseRecord({
+            ...remoteCourse,
+            isDirty: false,
+          });
+      } else if (localRow.isDirty) {
+        localRow.updatedAt = Math.max(
+          localRow.updatedAt,
+          remoteCourse.updatedAt + 1
+        );
+      } else if (remoteCourse.updatedAt >= localRow.updatedAt) {
+        memoryState.universityCourses[remoteCourse.id] =
+          normalizeUniversityCourseRecord({
+            ...remoteCourse,
+            isDirty: false,
+          });
+      }
+    }
+
+    for (const remoteEval of response.changes.universityEvaluations ?? []) {
+      const localRow = memoryState.universityEvaluations[remoteEval.id];
+      if (!localRow) {
+        memoryState.universityEvaluations[remoteEval.id] =
+          normalizeUniversityEvaluationRecord({
+            ...remoteEval,
+            isDirty: false,
+          });
+      } else if (localRow.isDirty) {
+        localRow.updatedAt = Math.max(
+          localRow.updatedAt,
+          remoteEval.updatedAt + 1
+        );
+      } else if (remoteEval.updatedAt >= localRow.updatedAt) {
+        memoryState.universityEvaluations[remoteEval.id] =
+          normalizeUniversityEvaluationRecord({
+            ...remoteEval,
+            isDirty: false,
+          });
       }
     }
 

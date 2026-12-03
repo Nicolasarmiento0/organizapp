@@ -119,7 +119,10 @@ export async function registerPwaServiceWorker(): Promise<ServiceWorkerRegistrat
     swListenerBound = true;
     window.navigator.serviceWorker.addEventListener('message', (event) => {
       const payload = event.data as { type?: string } | null;
-      if (payload?.type === 'REMINDER_ACTION_APPLIED') {
+      if (
+        payload?.type === 'REMINDER_ACTION_APPLIED' ||
+        payload?.type === 'UNIVERSITY_ACTION_APPLIED'
+      ) {
         void syncWithCloudflareD1();
       }
     });

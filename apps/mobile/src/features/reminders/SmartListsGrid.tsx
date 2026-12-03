@@ -10,6 +10,7 @@ import {
   CalendarClock,
   CalendarMark,
   Flag,
+  GraduationCap,
   Inbox,
   type AppIcon,
 } from '../../components/icons';
@@ -22,6 +23,8 @@ export interface SmartListsGridProps {
   activeList: SmartListKey;
   onSelectList: (key: SmartListKey) => void;
   counts: ReminderSmartCounts;
+  universityPendingCount?: number;
+  universityActiveTodayCount?: number;
 }
 
 interface SmartListCardConfig {
@@ -37,10 +40,12 @@ export const SmartListsGrid: React.FC<SmartListsGridProps> = ({
   activeList,
   onSelectList,
   counts,
+  universityPendingCount = 0,
+  universityActiveTodayCount = 0,
 }) => {
   const { theme } = useTheme();
   const { width } = useWindowDimensions();
-  const isWide = width >= 720;
+  const isWide = width >= 860;
 
   const cards: SmartListCardConfig[] = [
     {
@@ -75,6 +80,17 @@ export const SmartListsGrid: React.FC<SmartListsGridProps> = ({
       count: counts.flagged,
       icon: Flag,
       coralHighlightWhenInactive: counts.flagged > 0,
+    },
+    {
+      key: 'university',
+      label: 'Universidad',
+      subtitle:
+        universityActiveTodayCount > 0
+          ? `${universityActiveTodayCount} en curso hoy`
+          : 'Evaluaciones',
+      count: universityPendingCount,
+      icon: GraduationCap,
+      coralHighlightWhenInactive: universityActiveTodayCount > 0,
     },
   ];
 
@@ -155,7 +171,9 @@ export const SmartListsGrid: React.FC<SmartListsGridProps> = ({
                       styles.cardSubtitle,
                       {
                         color:
-                          card.key === 'today' && counts.overdue > 0
+                          (card.key === 'today' && counts.overdue > 0) ||
+                          (card.key === 'university' &&
+                            universityActiveTodayCount > 0)
                             ? theme.accentPrimaryLink
                             : theme.textSecondary,
                       },
@@ -194,7 +212,7 @@ const styles = StyleSheet.create({
     flexGrow: 1,
   },
   cardWrapperWide: {
-    width: '24%',
+    width: '18.6%',
     flexGrow: 1,
   },
   cardPressed: {

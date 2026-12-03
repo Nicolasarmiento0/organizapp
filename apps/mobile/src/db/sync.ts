@@ -149,7 +149,9 @@ export function syncWithCloudflareD1(options?: SyncOptions): Promise<boolean> {
         dirtyChangeset.habitRewards.length +
         dirtyChangeset.workBlocks.length +
         dirtyChangeset.shiftTemplates.length +
-        dirtyChangeset.notePages.length;
+        dirtyChangeset.notePages.length +
+        (dirtyChangeset.universityCourses?.length ?? 0) +
+        (dirtyChangeset.universityEvaluations?.length ?? 0);
 
       const payload: SyncPushRequest = {
         lastSyncedAt,

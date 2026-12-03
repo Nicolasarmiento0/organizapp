@@ -187,3 +187,169 @@ export async function scheduleWorkBlockNotification(
 }
 
 export const cancelWorkBlockNotification = cancelTaskReminderNotification;
+
+export interface ScheduleUniversityEvaluationNotificationOptions {
+  evaluationId: string;
+  courseName: string;
+  title: string;
+  startDate: string; // YYYY-MM-DD
+  endDate: string; // YYYY-MM-DD
+  reminderEnabled: boolean;
+  reminderTime: string; // HH:mm
+  notifyLastDayEvening: boolean;
+  isCompleted: boolean;
+}
+
+function parseDateKeyLocal(dateKey: string): Date | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateKey.trim());
+  if (!m) return null;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const d = new Date(year, month - 1, day, 0, 0, 0, 0);
+  if (
+    d.getFullYear() !== year ||
+    d.getMonth() !== month - 1 ||
+    d.getDate() !== day
+  ) {
+    return null;
+  }
+  return d;
+}
+
+/**
+ * Cancela todas las notificaciones locales nativas asociadas a una evaluación universitaria.
+ */
+export async function cancelUniversityEvaluationNotifications(
+  evaluationId: string
+): Promise<void> {
+  if (!evaluationId || Platform.OS === 'web') {
+    return;
+  }
+
+  try {
+    const scheduled = await Notifications.getAllScheduledNotificationsAsync();
+    const matching = scheduled.filter(
+      (item) => item.content?.data?.evaluationId === evaluationId
+    );
+    for (const item of matching) {
+      await Notifications.cancelScheduledNotificationAsync(item.identifier);
+    }
+  } catch {
+    // Ignorar errores del sistema de notificaciones
+  }
+}
+
+/**
+ * Programa recordatorios diarios locales nativos (iOS/Android) a la hora configurada (09:00 AM por defecto)
+ * durante cada día del rango [startDate, endDate] (hasta 14 días hacia adelante para respetar cuota iOS).
+ * Si la evaluación está completada o sin aviso, cancela todas las notificaciones pendientes.
+ */
+export async function scheduleUniversityEvaluationNotifications(
+  options: ScheduleUniversityEvaluationNotificationOptions
+): Promise<void> {
+  if (Platform.OS === 'web') {
+    return;
+  }
+
+  await cancelUniversityEvaluationNotifications(options.evaluationId);
+
+  if (options.isCompleted || !options.reminderEnabled) {
+    return;
+  }
+
+  const startObj = parseDateKeyLocal(options.startDate);
+  const endObj = parseDateKeyLocal(options.endDate);
+  if (!startObj || !endObj) {
+    return;
+  }
+
+  const effectiveEnd = endObj.getTime() >= startObj.getTime() ? endObj : startObj;
+  const timeMatch = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(
+    options.reminderTime.trim()
+  );
+  const hours = timeMatch ? Number(timeMatch[1]) : 9;
+  const minutes = timeMatch ? Number(timeMatch[2]) : 0;
+
+  const hasPermission = await ensureNotificationPermissions();
+  if (!hasPermission) {
+    return;
+  }
+
+  const nowMs = Date.now();
+  const MAX_DAYS_SCHEDULED = 14;
+  const cursor = new Date(startObj.getTime());
+  let scheduledDays = 0;
+
+  while (
+    cursor.getTime() <= effectiveEnd.getTime() &&
+    scheduledDays < MAX_DAYS_SCHEDULED
+  ) {
+    const triggerDate = new Date(
+      cursor.getFullYear(),
+      cursor.getMonth(),
+      cursor.getDate(),
+      hours,
+      minutes,
+      0,
+      0
+    );
+    const isLastDay = cursor.getTime() === effectiveEnd.getTime();
+
+    if (triggerDate.getTime() > nowMs + 5000) {
+      try {
+        await Notifications.scheduleNotificationAsync({
+          content: {
+            title: isLastDay
+              ? `🚨 Último día • ${options.courseName}`
+              : `🎓 ${options.courseName} • Evaluación activa`,
+            body: isLastDay
+              ? `${options.title} — Cierra hoy.`
+              : `${options.title} — Recuerda realizar esta evaluación.`,
+            data: { evaluationId: options.evaluationId, kind: 'morning' },
+            sound: 'default',
+          },
+          trigger: {
+            type: Notifications.SchedulableTriggerInputTypes.DATE,
+            date: triggerDate,
+          },
+        });
+        scheduledDays += 1;
+      } catch {
+        // Continuar con días restantes
+      }
+    }
+
+    if (isLastDay && options.notifyLastDayEvening && hours < 18) {
+      const eveningDate = new Date(
+        cursor.getFullYear(),
+        cursor.getMonth(),
+        cursor.getDate(),
+        18,
+        0,
+        0,
+        0
+      );
+      if (eveningDate.getTime() > nowMs + 5000) {
+        try {
+          await Notifications.scheduleNotificationAsync({
+            content: {
+              title: `⏰ Cierra hoy • ${options.courseName}`,
+              body: `Recuerda realizar "${options.title}" antes de terminar el día.`,
+              data: { evaluationId: options.evaluationId, kind: 'last_day_evening' },
+              sound: 'default',
+            },
+            trigger: {
+              type: Notifications.SchedulableTriggerInputTypes.DATE,
+              date: eveningDate,
+            },
+          });
+        } catch {
+          // Ignorar fallo individual
+        }
+      }
+    }
+
+    cursor.setDate(cursor.getDate() + 1);
+  }
+}

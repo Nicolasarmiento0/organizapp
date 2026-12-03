@@ -8,6 +8,7 @@ import {
   isNotNull,
   isNull,
   lte,
+  ne,
 } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
 import {
@@ -18,7 +19,11 @@ import {
   workBlocks,
   shiftTemplates,
   notePages,
+  universityCourses,
+  universityEvaluations,
   pushSubscriptions,
+  type UniversityCourseColor,
+  type UniversityEvaluationStatus,
   type SyncPushRequest,
   type SyncBatchResponse,
 } from '@organiza/shared/schema';
@@ -36,8 +41,14 @@ import {
 import {
   sendWebPushNotification,
   signReminderActionToken,
+  signUniversityActionToken,
   verifyReminderActionToken,
+  verifyUniversityActionToken,
 } from './webPush';
+import {
+  buildUniversityPushMessage,
+  evaluateUniversityReminderTrigger,
+} from './universityNotifications';
 
 interface AppVariables {
   user: AuthenticatedUser;
@@ -744,6 +755,176 @@ app.post('/api/sync', async (c) => {
       }
     }
 
+    // 5b. Upsert Ramos de Universidad (Bloque Notion en Recordatorios)
+    const VALID_COURSE_COLORS: ReadonlySet<UniversityCourseColor> = new Set([
+      'rose',
+      'amber',
+      'sand',
+      'peach',
+      'blue',
+      'emerald',
+      'purple',
+    ]);
+    for (const item of incoming.universityCourses ?? []) {
+      const existing = await db
+        .select({
+          userId: universityCourses.userId,
+          updatedAt: universityCourses.updatedAt,
+        })
+        .from(universityCourses)
+        .where(eq(universityCourses.id, item.id))
+        .get();
+
+      if (existing && existing.userId !== user.id) {
+        continue;
+      }
+
+      if (!existing || (item.updatedAt ?? 0) >= existing.updatedAt) {
+        const canonicalUpdatedAt = Math.max(
+          serverTimestamp,
+          item.updatedAt || serverTimestamp
+        );
+        maxWrittenUpdatedAt = Math.max(maxWrittenUpdatedAt, canonicalUpdatedAt);
+        const safeColor: UniversityCourseColor = VALID_COURSE_COLORS.has(
+          item.color
+        )
+          ? item.color
+          : 'sand';
+
+        const sanitized = {
+          id: item.id,
+          userId: user.id,
+          name: item.name,
+          color: safeColor,
+          sortOrder: item.sortOrder ?? 0,
+          isArchived: Boolean(item.isArchived),
+          isDirty: false,
+          deletedAt: item.deletedAt ?? null,
+          createdAt: item.createdAt || canonicalUpdatedAt,
+          updatedAt: canonicalUpdatedAt,
+        };
+        await db
+          .insert(universityCourses)
+          .values(sanitized)
+          .onConflictDoUpdate({
+            target: universityCourses.id,
+            set: sanitized,
+          });
+        acceptedCount += 1;
+      }
+    }
+
+    // 5c. Upsert Evaluaciones de Universidad (Recordatorios diarios 09:00 AM en rango de fechas)
+    const VALID_EVAL_STATUSES: ReadonlySet<UniversityEvaluationStatus> = new Set([
+      'pending',
+      'in_progress',
+      'completed',
+    ]);
+    const pickLatestDateKey = (
+      a?: string | null,
+      b?: string | null
+    ): string | null => {
+      if (!a) return b ?? null;
+      if (!b) return a;
+      return a >= b ? a : b;
+    };
+
+    for (const item of incoming.universityEvaluations ?? []) {
+      const existing = await db
+        .select({
+          userId: universityEvaluations.userId,
+          updatedAt: universityEvaluations.updatedAt,
+          startDate: universityEvaluations.startDate,
+          endDate: universityEvaluations.endDate,
+          reminderTime: universityEvaluations.reminderTime,
+          lastNotifiedDate: universityEvaluations.lastNotifiedDate,
+          lastEveningNotifiedDate: universityEvaluations.lastEveningNotifiedDate,
+        })
+        .from(universityEvaluations)
+        .where(eq(universityEvaluations.id, item.id))
+        .get();
+
+      if (existing && existing.userId !== user.id) {
+        continue;
+      }
+
+      if (!existing || (item.updatedAt ?? 0) >= existing.updatedAt) {
+        const canonicalUpdatedAt = Math.max(
+          serverTimestamp,
+          item.updatedAt || serverTimestamp
+        );
+        maxWrittenUpdatedAt = Math.max(maxWrittenUpdatedAt, canonicalUpdatedAt);
+
+        const safeStatus: UniversityEvaluationStatus = VALID_EVAL_STATUSES.has(
+          item.status
+        )
+          ? item.status
+          : 'pending';
+        const safeStartDate = item.startDate;
+        const safeEndDate =
+          item.endDate && item.endDate >= item.startDate
+            ? item.endDate
+            : item.startDate;
+        const safeReminderTime =
+          item.reminderTime && /^([01]\d|2[0-3]):[0-5]\d$/.test(item.reminderTime)
+            ? item.reminderTime
+            : '09:00';
+        const scheduleChanged =
+          !existing ||
+          existing.startDate !== safeStartDate ||
+          existing.endDate !== safeEndDate ||
+          existing.reminderTime !== safeReminderTime;
+
+        const nextLastNotifiedDate = scheduleChanged
+          ? (item.lastNotifiedDate ?? null)
+          : pickLatestDateKey(item.lastNotifiedDate, existing.lastNotifiedDate);
+        const nextLastEveningNotifiedDate = scheduleChanged
+          ? (item.lastEveningNotifiedDate ?? null)
+          : pickLatestDateKey(
+              item.lastEveningNotifiedDate,
+              existing.lastEveningNotifiedDate
+            );
+
+        const sanitized = {
+          id: item.id,
+          userId: user.id,
+          courseId: item.courseId,
+          title: item.title,
+          status: safeStatus,
+          startDate: safeStartDate,
+          endDate: safeEndDate,
+          reminderEnabled:
+            item.reminderEnabled !== undefined ? Boolean(item.reminderEnabled) : true,
+          reminderTime: safeReminderTime,
+          notifyLastDayEvening:
+            item.notifyLastDayEvening !== undefined
+              ? Boolean(item.notifyLastDayEvening)
+              : true,
+          timezone: item.timezone?.trim() || 'America/Santiago',
+          lastNotifiedDate: nextLastNotifiedDate,
+          lastEveningNotifiedDate: nextLastEveningNotifiedDate,
+          notes: item.notes ?? null,
+          completedAt:
+            safeStatus === 'completed'
+              ? (item.completedAt ?? canonicalUpdatedAt)
+              : null,
+          sortOrder: item.sortOrder ?? 0,
+          isDirty: false,
+          deletedAt: item.deletedAt ?? null,
+          createdAt: item.createdAt || canonicalUpdatedAt,
+          updatedAt: canonicalUpdatedAt,
+        };
+        await db
+          .insert(universityEvaluations)
+          .values(sanitized)
+          .onConflictDoUpdate({
+            target: universityEvaluations.id,
+            set: sanitized,
+          });
+        acceptedCount += 1;
+      }
+    }
+
     // 6. Pull: Obtener todos los cambios modificados desde `lastSyncedAt` (o todo si lastSyncedAt === 0)
     const [
       deltaTasks,
@@ -753,6 +934,8 @@ app.post('/api/sync', async (c) => {
       deltaWorkBlocks,
       deltaShiftTemplates,
       deltaNotePages,
+      deltaUniversityCourses,
+      deltaUniversityEvaluations,
     ] = await Promise.all([
       db
         .select()
@@ -817,6 +1000,30 @@ app.post('/api/sync', async (c) => {
             : and(eq(notePages.userId, user.id), gt(notePages.updatedAt, lastSyncedAt))
         )
         .all(),
+      db
+        .select()
+        .from(universityCourses)
+        .where(
+          lastSyncedAt === 0
+            ? eq(universityCourses.userId, user.id)
+            : and(
+                eq(universityCourses.userId, user.id),
+                gt(universityCourses.updatedAt, lastSyncedAt)
+              )
+        )
+        .all(),
+      db
+        .select()
+        .from(universityEvaluations)
+        .where(
+          lastSyncedAt === 0
+            ? eq(universityEvaluations.userId, user.id)
+            : and(
+                eq(universityEvaluations.userId, user.id),
+                gt(universityEvaluations.updatedAt, lastSyncedAt)
+              )
+        )
+        .all(),
     ]);
 
     let responseTimestamp = Math.max(serverTimestamp, maxWrittenUpdatedAt);
@@ -828,6 +1035,8 @@ app.post('/api/sync', async (c) => {
       ...deltaWorkBlocks,
       ...deltaShiftTemplates,
       ...deltaNotePages,
+      ...deltaUniversityCourses,
+      ...deltaUniversityEvaluations,
     ]) {
       if (row.updatedAt > responseTimestamp) {
         responseTimestamp = row.updatedAt;
@@ -846,7 +1055,9 @@ app.post('/api/sync', async (c) => {
         deltaHabitRewards.length +
         deltaWorkBlocks.length +
         deltaShiftTemplates.length +
-        deltaNotePages.length,
+        deltaNotePages.length +
+        deltaUniversityCourses.length +
+        deltaUniversityEvaluations.length,
     });
 
     const response: SyncBatchResponse = {
@@ -861,6 +1072,8 @@ app.post('/api/sync', async (c) => {
         workBlocks: deltaWorkBlocks,
         shiftTemplates: deltaShiftTemplates,
         notePages: deltaNotePages,
+        universityCourses: deltaUniversityCourses,
+        universityEvaluations: deltaUniversityEvaluations,
       },
     };
 
@@ -891,6 +1104,8 @@ app.get('/api/sync/pull', async (c) => {
     deltaWorkBlocks,
     deltaShiftTemplates,
     deltaNotePages,
+    deltaUniversityCourses,
+    deltaUniversityEvaluations,
   ] = await Promise.all([
     db
       .select()
@@ -955,6 +1170,30 @@ app.get('/api/sync/pull', async (c) => {
           : and(eq(notePages.userId, user.id), gt(notePages.updatedAt, since))
       )
       .all(),
+    db
+      .select()
+      .from(universityCourses)
+      .where(
+        since === 0
+          ? eq(universityCourses.userId, user.id)
+          : and(
+              eq(universityCourses.userId, user.id),
+              gt(universityCourses.updatedAt, since)
+            )
+      )
+      .all(),
+    db
+      .select()
+      .from(universityEvaluations)
+      .where(
+        since === 0
+          ? eq(universityEvaluations.userId, user.id)
+          : and(
+              eq(universityEvaluations.userId, user.id),
+              gt(universityEvaluations.updatedAt, since)
+            )
+      )
+      .all(),
   ]);
 
   let serverTimestamp = Date.now();
@@ -966,6 +1205,8 @@ app.get('/api/sync/pull', async (c) => {
     ...deltaWorkBlocks,
     ...deltaShiftTemplates,
     ...deltaNotePages,
+    ...deltaUniversityCourses,
+    ...deltaUniversityEvaluations,
   ]) {
     if (row.updatedAt > serverTimestamp) {
       serverTimestamp = row.updatedAt;
@@ -984,6 +1225,8 @@ app.get('/api/sync/pull', async (c) => {
       workBlocks: deltaWorkBlocks,
       shiftTemplates: deltaShiftTemplates,
       notePages: deltaNotePages,
+      universityCourses: deltaUniversityCourses,
+      universityEvaluations: deltaUniversityEvaluations,
     },
   };
 
@@ -1433,6 +1676,94 @@ app.post('/api/reminders/push-action', async (c) => {
   });
 });
 
+/**
+ * Acción directa desde la notificación Web Push de Universidad (`✓ Marcar realizada`)
+ * Marca la evaluación como completada en D1 y detiene automáticamente las notificaciones diarias.
+ */
+app.post('/api/university/push-action', async (c) => {
+  let body: {
+    evaluationId?: string;
+    action?: string;
+    actionToken?: string;
+  };
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ ok: false, error: 'INVALID_JSON_PAYLOAD' }, 400);
+  }
+
+  const evaluationId = body.evaluationId?.trim();
+  const action = body.action?.trim();
+  if (!evaluationId || action !== 'complete') {
+    return c.json({ ok: false, error: 'INVALID_UNIVERSITY_PUSH_ACTION' }, 400);
+  }
+
+  let authorizedUserId: string | null = null;
+  if (body.actionToken) {
+    const verified = await verifyUniversityActionToken(
+      resolveActionTokenSecret(c.env),
+      body.actionToken
+    );
+    if (verified && verified.evaluationId === evaluationId) {
+      authorizedUserId = verified.userId;
+    }
+  }
+
+  if (!authorizedUserId) {
+    const authUser = await getAuthenticatedUser(c);
+    if (authUser) {
+      authorizedUserId = authUser.id;
+    }
+  }
+
+  if (!authorizedUserId) {
+    return c.json({ ok: false, error: 'UNAUTHORIZED' }, 401);
+  }
+
+  const db = drizzle(c.env.DB);
+  const existing = await db
+    .select()
+    .from(universityEvaluations)
+    .where(
+      and(
+        eq(universityEvaluations.id, evaluationId),
+        eq(universityEvaluations.userId, authorizedUserId),
+        isNull(universityEvaluations.deletedAt)
+      )
+    )
+    .get();
+
+  if (!existing) {
+    return c.json({ ok: false, error: 'EVALUATION_NOT_FOUND' }, 404);
+  }
+
+  const now = Date.now();
+  const nextUpdatedAt = Math.max(now, existing.updatedAt + 1);
+
+  await db
+    .update(universityEvaluations)
+    .set({
+      status: 'completed',
+      completedAt: now,
+      isDirty: false,
+      updatedAt: nextUpdatedAt,
+    })
+    .where(eq(universityEvaluations.id, evaluationId));
+
+  logEvent('info', 'university_push_action_completed', {
+    userId: authorizedUserId,
+    evaluationId,
+    updatedAt: nextUpdatedAt,
+  });
+
+  return c.json({
+    ok: true,
+    evaluationId,
+    action: 'complete',
+    updatedAt: nextUpdatedAt,
+  });
+});
+
 app.all('*', async (c) => {
   if (c.env.ASSETS) {
     const assetResponse = await c.env.ASSETS.fetch(c.req.raw);
@@ -1483,28 +1814,98 @@ async function processDueRemindersCron(
   }
 
   const db = drizzle(env.DB);
-  const now = Math.max(Date.now(), scheduledTimeMs || 0);
+  const now = scheduledTimeMs > 0 ? scheduledTimeMs : Date.now();
 
-  const dueTasks = await db
-    .select()
-    .from(tasks)
-    .where(
-      and(
-        isNull(tasks.deletedAt),
-        eq(tasks.isCompleted, false),
-        eq(tasks.notified, false),
-        isNotNull(tasks.reminderAt),
-        lte(tasks.reminderAt, now)
+  const [dueTasks, activeUniversityEvals] = await Promise.all([
+    db
+      .select()
+      .from(tasks)
+      .where(
+        and(
+          isNull(tasks.deletedAt),
+          eq(tasks.isCompleted, false),
+          eq(tasks.notified, false),
+          isNotNull(tasks.reminderAt),
+          lte(tasks.reminderAt, now)
+        )
       )
-    )
-    .limit(30)
-    .all();
+      .limit(30)
+      .all(),
+    db
+      .select()
+      .from(universityEvaluations)
+      .where(
+        and(
+          isNull(universityEvaluations.deletedAt),
+          ne(universityEvaluations.status, 'completed'),
+          eq(universityEvaluations.reminderEnabled, true)
+        )
+      )
+      .limit(100)
+      .all(),
+  ]);
 
-  if (dueTasks.length === 0) {
+  // Filtrar evaluaciones universitarias cuya ventana y hora local disparan en este tick
+  const candidateUniversityTriggers = activeUniversityEvals
+    .map((ev) => ({
+      ev,
+      decision: evaluateUniversityReminderTrigger(ev, now),
+    }))
+    .filter(
+      (
+        entry
+      ): entry is {
+        ev: (typeof activeUniversityEvals)[number];
+        decision: NonNullable<ReturnType<typeof evaluateUniversityReminderTrigger>>;
+      } => entry.decision !== null
+    );
+
+  // Verificar ramos activos (no eliminados ni archivados) para las evaluaciones disparables
+  const courseMap = new Map<string, { name: string; isArchived: boolean }>();
+  if (candidateUniversityTriggers.length > 0) {
+    const courseIds = Array.from(
+      new Set(candidateUniversityTriggers.map((entry) => entry.ev.courseId))
+    );
+    const courseRows = await db
+      .select({
+        id: universityCourses.id,
+        name: universityCourses.name,
+        isArchived: universityCourses.isArchived,
+        deletedAt: universityCourses.deletedAt,
+      })
+      .from(universityCourses)
+      .where(
+        and(
+          inArray(universityCourses.id, courseIds),
+          isNull(universityCourses.deletedAt)
+        )
+      )
+      .all();
+
+    for (const cRow of courseRows) {
+      courseMap.set(cRow.id, {
+        name: cRow.name,
+        isArchived: Boolean(cRow.isArchived),
+      });
+    }
+  }
+
+  const dueUniversityTriggers = candidateUniversityTriggers.filter((entry) => {
+    const course = courseMap.get(entry.ev.courseId);
+    if (!course) return false;
+    return !course.isArchived;
+  });
+
+  if (dueTasks.length === 0 && dueUniversityTriggers.length === 0) {
     return;
   }
 
-  const userIds = Array.from(new Set(dueTasks.map((t) => t.userId)));
+  const userIds = Array.from(
+    new Set([
+      ...dueTasks.map((t) => t.userId),
+      ...dueUniversityTriggers.map((u) => u.ev.userId),
+    ])
+  );
   const allSubs = await db
     .select()
     .from(pushSubscriptions)
@@ -1527,7 +1928,9 @@ async function processDueRemindersCron(
   let subrequestsUsed = 0;
   let sentCount = 0;
   let notifiedTasks = 0;
+  let notifiedUniversityEvals = 0;
 
+  // 1. Recordatorios regulares puntuales
   for (const task of dueTasks) {
     const userSubs = subsByUser.get(task.userId) ?? [];
 
@@ -1604,9 +2007,103 @@ async function processDueRemindersCron(
     notifiedTasks += 1;
   }
 
+  // 2. Recordatorios diarios de evaluaciones universitarias (09:00 AM + refuerzo último día 18:00)
+  for (const { ev, decision } of dueUniversityTriggers) {
+    const userSubs = subsByUser.get(ev.userId) ?? [];
+    const nextUpdateFields: {
+      lastNotifiedDate?: string;
+      lastEveningNotifiedDate?: string;
+      updatedAt: number;
+    } = {
+      updatedAt: Math.max(now, ev.updatedAt + 1),
+    };
+
+    if (decision.markBothDone) {
+      nextUpdateFields.lastNotifiedDate = decision.localDateKey;
+      nextUpdateFields.lastEveningNotifiedDate = decision.localDateKey;
+    } else if (decision.kind === 'last_day_evening') {
+      nextUpdateFields.lastEveningNotifiedDate = decision.localDateKey;
+    } else {
+      nextUpdateFields.lastNotifiedDate = decision.localDateKey;
+    }
+
+    if (userSubs.length === 0) {
+      await db
+        .update(universityEvaluations)
+        .set(nextUpdateFields)
+        .where(eq(universityEvaluations.id, ev.id));
+      notifiedUniversityEvals += 1;
+      continue;
+    }
+
+    if (subrequestsUsed + userSubs.length > MAX_SUBREQUESTS) {
+      break;
+    }
+
+    const courseName = courseMap.get(ev.courseId)?.name ?? 'Universidad';
+    const message = buildUniversityPushMessage({
+      courseName,
+      evaluationTitle: ev.title,
+      endDate: ev.endDate,
+      kind: decision.kind,
+      daysRemaining: decision.daysRemaining,
+    });
+    const actionToken = await signUniversityActionToken(
+      actionTokenSecret,
+      ev.id,
+      ev.userId
+    );
+    const payload = JSON.stringify({
+      title: message.title,
+      body: message.body,
+      tag: `university-eval-${ev.id}-${decision.kind}`,
+      url: '/reminders?tab=university',
+      evaluationId: ev.id,
+      actionToken,
+    });
+
+    for (const sub of userSubs) {
+      subrequestsUsed += 1;
+      const res = await sendWebPushNotification({
+        subscription: {
+          endpoint: sub.endpoint,
+          p256dh: sub.p256dh,
+          auth: sub.auth,
+        },
+        payload,
+        vapidPublicKey: env.VAPID_PUBLIC_KEY,
+        vapidPrivateKey: env.VAPID_PRIVATE_KEY,
+        vapidSubject: subject,
+      });
+
+      if (res.ok) {
+        sentCount += 1;
+      } else if (res.expired) {
+        await db
+          .delete(pushSubscriptions)
+          .where(eq(pushSubscriptions.id, sub.id));
+      } else {
+        logEvent('warn', 'university_push_delivery_failed', {
+          evaluationId: ev.id,
+          subscriptionId: sub.id,
+          status: res.status,
+          error: res.error,
+        });
+      }
+    }
+
+    await db
+      .update(universityEvaluations)
+      .set(nextUpdateFields)
+      .where(eq(universityEvaluations.id, ev.id));
+    notifiedUniversityEvals += 1;
+  }
+
   logEvent('info', 'push_cron_completed', {
     dueCount: dueTasks.length,
+    dueUniversityCount: dueUniversityTriggers.length,
     notifiedTasks,
+    notifiedUniversityEvals,
     sentCount,
     subrequestsUsed,
   });

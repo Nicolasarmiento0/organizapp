@@ -21,12 +21,10 @@ import {
   Clock,
   FileText,
   Flame,
-  Moon,
   Pin,
   Plus,
   RefreshCw,
   Search,
-  Sun,
   Trophy,
   User,
   X,
@@ -203,9 +201,10 @@ const ModuleTileInner: React.FC<{ mod: ModuleCardItem; hovered: boolean }> = ({
 export default function DashboardBentoScreen() {
   const { width } = useWindowDimensions();
   const isDesktop = width >= 960;
+  const hasDesktopRail = width >= 860;
   const isTabletOrWide = width >= 640;
 
-  const { theme, isDark, toggleTheme } = useTheme();
+  const { theme } = useTheme();
   const { openQuickCapture } = useQuickCapture();
   const { openAccountSheet } = useAccountSheet();
   const router = useRouter();
@@ -365,7 +364,7 @@ export default function DashboardBentoScreen() {
         {/* 1. HEADER SUPERIOR */}
         <View style={styles.headerRow}>
           <View style={styles.greetingRow}>
-            {!isDesktop ? <AppLogo size={42} /> : null}
+            {!hasDesktopRail ? <AppLogo size={42} /> : null}
             <View style={styles.greetingCol}>
               <Text style={[styles.greetingTitle, { color: theme.textPrimary }]}>
                 Hola, {firstName}
@@ -376,7 +375,12 @@ export default function DashboardBentoScreen() {
             </View>
           </View>
 
-          <View style={styles.headerControls}>
+          <View
+            style={[
+              styles.headerControls,
+              !hasDesktopRail && styles.headerControlsMobile,
+            ]}
+          >
             {/* Buscador global pill */}
             <View
               style={[
@@ -386,6 +390,7 @@ export default function DashboardBentoScreen() {
                   borderColor: theme.glassBorder,
                   minWidth: isTabletOrWide ? 220 : 145,
                 },
+                !hasDesktopRail && styles.searchPillMobile,
               ]}
             >
               <Search size={15} color={theme.textMuted} strokeWidth={2} />
@@ -446,82 +451,66 @@ export default function DashboardBentoScreen() {
               </Text>
             </Pressable>
 
-            {/* Píldora de Cuenta / Perfil */}
-            <LiquidGlassBubble
-              variant="pill"
-              borderRadius={radii.pill}
-              onPress={openAccountSheet}
-              accessibilityLabel="Abrir cuenta y perfil"
-              surfaceStyle={[
-                styles.accountPillSurface,
-                {
-                  backgroundColor: theme.card,
-                  borderColor: isAuthenticated
-                    ? theme.glassBorderStrong
-                    : theme.glassBorder,
-                },
-              ]}
-              contentStyle={styles.accountPill}
-            >
-              {isAuthenticated ? (
-                <View
-                  style={[
-                    styles.miniAvatar,
-                    { backgroundColor: theme.accentPrimary },
+            {/* En móvil, Cuenta, Tema y Captura rápida viven en el orbe Liquid Glass global junto al dock */}
+            {hasDesktopRail ? (
+              <>
+                {/* Píldora de Cuenta / Perfil */}
+                <LiquidGlassBubble
+                  variant="pill"
+                  borderRadius={radii.pill}
+                  onPress={openAccountSheet}
+                  accessibilityLabel="Abrir cuenta y perfil"
+                  surfaceStyle={[
+                    styles.accountPillSurface,
+                    {
+                      backgroundColor: theme.card,
+                      borderColor: isAuthenticated
+                        ? theme.glassBorderStrong
+                        : theme.glassBorder,
+                    },
                   ]}
+                  contentStyle={styles.accountPill}
                 >
-                  <Text
-                    style={[
-                      styles.miniAvatarText,
-                      { color: theme.accentPrimaryText },
-                    ]}
-                  >
-                    {userInitials}
+                  {isAuthenticated ? (
+                    <View
+                      style={[
+                        styles.miniAvatar,
+                        { backgroundColor: theme.accentPrimary },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.miniAvatarText,
+                          { color: theme.accentPrimaryText },
+                        ]}
+                      >
+                        {userInitials}
+                      </Text>
+                    </View>
+                  ) : (
+                    <User size={14} color={theme.textSecondary} strokeWidth={2} />
+                  )}
+                  <Text style={[styles.accountPillText, { color: theme.textPrimary }]}>
+                    {isAuthenticated ? firstName : 'Iniciar sesión'}
                   </Text>
-                </View>
-              ) : (
-                <User size={14} color={theme.textSecondary} strokeWidth={2} />
-              )}
-              <Text style={[styles.accountPillText, { color: theme.textPrimary }]}>
-                {isAuthenticated ? firstName : 'Iniciar sesión'}
-              </Text>
-            </LiquidGlassBubble>
+                </LiquidGlassBubble>
 
-            {/* Toggle de tema en móvil */}
-            {!isDesktop ? (
-              <Pressable
-                onPress={toggleTheme}
-                style={[
-                  styles.iconRoundBtn,
-                  {
-                    backgroundColor: theme.card,
-                    borderColor: theme.glassBorder,
-                  },
-                ]}
-                accessibilityLabel="Cambiar tema"
-              >
-                {isDark ? (
-                  <Sun size={16} color={theme.textPrimary} strokeWidth={2} />
-                ) : (
-                  <Moon size={16} color={theme.textPrimary} strokeWidth={2} />
-                )}
-              </Pressable>
+                {/* Botón CTA + Nuevo */}
+                <LiquidGlassBubble
+                  variant="cta"
+                  borderRadius={radii.pill}
+                  onPress={() => openQuickCapture('task')}
+                  accessibilityLabel="Crear nuevo elemento"
+                  surfaceStyle={{ backgroundColor: theme.accentVolt }}
+                  contentStyle={styles.newCtaBtn}
+                >
+                  <Plus size={16} color={theme.accentVoltText} strokeWidth={2.3} />
+                  <Text style={[styles.newCtaText, { color: theme.accentVoltText }]}>
+                    Nuevo
+                  </Text>
+                </LiquidGlassBubble>
+              </>
             ) : null}
-
-            {/* Botón CTA + Nuevo */}
-            <LiquidGlassBubble
-              variant="cta"
-              borderRadius={radii.pill}
-              onPress={() => openQuickCapture('task')}
-              accessibilityLabel="Crear nuevo elemento"
-              surfaceStyle={{ backgroundColor: theme.accentVolt }}
-              contentStyle={styles.newCtaBtn}
-            >
-              <Plus size={16} color={theme.accentVoltText} strokeWidth={2.3} />
-              <Text style={[styles.newCtaText, { color: theme.accentVoltText }]}>
-                Nuevo
-              </Text>
-            </LiquidGlassBubble>
           </View>
         </View>
 
@@ -1556,6 +1545,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.sm,
   },
+  headerControlsMobile: {
+    width: '100%',
+    flexWrap: 'nowrap',
+  },
   searchPill: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1564,6 +1557,10 @@ const styles = StyleSheet.create({
     borderRadius: radii.pill,
     paddingHorizontal: 13,
     height: 38,
+  },
+  searchPillMobile: {
+    flex: 1,
+    minWidth: 0,
   },
   searchInput: {
     flex: 1,
@@ -1608,14 +1605,6 @@ const styles = StyleSheet.create({
   accountPillText: {
     fontSize: 12,
     ...typography.bodySemiBold,
-  },
-  iconRoundBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   newCtaBtn: {
     flexDirection: 'row',

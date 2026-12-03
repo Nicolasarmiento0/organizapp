@@ -1,7 +1,12 @@
 import type { TaskPriority, TaskRecord } from '@organiza/shared/schema';
 import { getTodayDateKey } from '../../db/client';
 
-export type SmartListKey = 'today' | 'scheduled' | 'all' | 'flagged';
+export type SmartListKey =
+  | 'today'
+  | 'scheduled'
+  | 'all'
+  | 'flagged'
+  | 'university';
 export type AllStatusFilter = 'all' | 'pending' | 'alerts' | 'completed';
 export type PriorityFilter = 'all' | TaskPriority;
 

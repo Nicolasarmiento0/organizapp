@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Platform,
   Pressable,
@@ -303,6 +303,13 @@ export const LiquidGlassBubble: React.FC<LiquidGlassBubbleProps> = ({
 export interface RailCapsuleItem {
   id: string;
   isActive?: boolean;
+  dividerBefore?: boolean;
+  glassVariant?:
+    | 'section'
+    | 'pureLogo'
+    | 'glassAccent'
+    | 'glassPrimary'
+    | 'utility';
   backgroundColor: string;
   borderColor?: string;
   borderWidth?: number;
@@ -314,18 +321,23 @@ export interface RailCapsuleItem {
 
 export interface LiquidGlassRailCapsuleProps {
   items: RailCapsuleItem[];
+  compact?: boolean;
   shadowStyle?: StyleProp<ViewStyle>;
   capsuleStyle?: StyleProp<ViewStyle>;
 }
 
-const RAIL_PADDING = 8;
+const RAIL_PADDING = 9;
 const RAIL_ITEM_SIZE = 44;
-const RAIL_GAP = 10;
-const RAIL_STEP = RAIL_ITEM_SIZE + RAIL_GAP;
+const RAIL_GAP = 9;
+const RAIL_COMPACT_PADDING = 7;
+const RAIL_COMPACT_ITEM_SIZE = 38;
+const RAIL_COMPACT_GAP = 6;
+const RAIL_DIVIDER_HEIGHT = 1;
 
 interface RailItemButtonProps {
   item: RailCapsuleItem;
   index: number;
+  itemSize: number;
   isHovered: boolean;
   onItemHoverIn: (index: number) => void;
   onItemHoverOut: (index: number) => void;
@@ -334,14 +346,22 @@ interface RailItemButtonProps {
 const RailItemButton: React.FC<RailItemButtonProps> = ({
   item,
   index,
+  itemSize,
   isHovered,
   onItemHoverIn,
   onItemHoverOut,
 }) => {
-  const { theme } = useTheme();
+  const { theme, isDark } = useTheme();
   const reducedMotion = useReducedMotion();
   const isPressed = useSharedValue(0);
   const iconHover = useSharedValue(0);
+
+  const variant = item.glassVariant ?? 'utility';
+  const isPureLogo = variant === 'pureLogo';
+  const isGlassButton =
+    variant === 'section' ||
+    variant === 'glassAccent' ||
+    variant === 'glassPrimary';
 
   useEffect(() => {
     iconHover.value = withSpring(isHovered ? 1 : 0, glassMotion.bubbleSpring);
@@ -353,7 +373,7 @@ const RailItemButton: React.FC<RailItemButtonProps> = ({
         opacity: 1 - isPressed.value * 0.16,
       };
     }
-    const scale = 1 + iconHover.value * 0.08 - isPressed.value * 0.1;
+    const scale = 1 + iconHover.value * 0.09 - isPressed.value * 0.1;
     return {
       transform: [{ scale }],
     };
@@ -361,9 +381,116 @@ const RailItemButton: React.FC<RailItemButtonProps> = ({
 
   const activeGlossAnimatedStyle = useAnimatedStyle(() => {
     return {
-      opacity: item.isActive ? 0.35 + iconHover.value * 0.65 : 0,
+      opacity: item.isActive ? 0.72 + iconHover.value * 0.28 : 0,
     };
   }, [item.isActive]);
+
+  const glassSurface = useMemo(() => {
+    if (variant === 'glassAccent') {
+      return {
+        bg: isDark ? 'rgba(245, 247, 250, 0.86)' : 'rgba(17, 19, 24, 0.84)',
+        border: isDark ? 'rgba(255, 255, 255, 0.72)' : 'rgba(255, 255, 255, 0.30)',
+        specularArc: isDark
+          ? 'rgba(255, 255, 255, 0.96)'
+          : 'rgba(255, 255, 255, 0.44)',
+        web: webStyle(
+          isDark
+            ? {
+                backdropFilter: 'blur(18px) saturate(200%)',
+                WebkitBackdropFilter: 'blur(18px) saturate(200%)',
+                backgroundImage:
+                  'linear-gradient(155deg, rgba(255,255,255,0.96) 0%, rgba(235,239,245,0.80) 56%, rgba(220,226,236,0.72) 100%)',
+                boxShadow:
+                  'inset 0 1.5px 1.5px rgba(255,255,255,0.98), inset 0 -1px 2px rgba(15,17,21,0.12), 0 6px 18px rgba(245,247,250,0.20)',
+              }
+            : {
+                backdropFilter: 'blur(18px) saturate(200%)',
+                WebkitBackdropFilter: 'blur(18px) saturate(200%)',
+                backgroundImage:
+                  'linear-gradient(155deg, rgba(255,255,255,0.32) 0%, rgba(255,255,255,0.06) 48%, rgba(0,0,0,0.10) 100%)',
+                boxShadow:
+                  'inset 0 1.5px 1.5px rgba(255,255,255,0.40), inset 0 -1px 2px rgba(0,0,0,0.35), 0 6px 16px rgba(15,17,21,0.22)',
+              }
+        ),
+      };
+    }
+
+    if (variant === 'glassPrimary') {
+      return {
+        bg: isDark ? 'rgba(250, 107, 107, 0.22)' : 'rgba(250, 107, 107, 0.15)',
+        border: isDark
+          ? 'rgba(250, 107, 107, 0.48)'
+          : 'rgba(250, 107, 107, 0.36)',
+        specularArc: isDark
+          ? 'rgba(255, 220, 220, 0.50)'
+          : 'rgba(255, 255, 255, 0.92)',
+        web: webStyle(
+          isDark
+            ? {
+                backdropFilter: 'blur(16px) saturate(200%)',
+                WebkitBackdropFilter: 'blur(16px) saturate(200%)',
+                backgroundImage:
+                  'linear-gradient(155deg, rgba(255,255,255,0.24) 0%, rgba(250,107,107,0.14) 55%, rgba(250,107,107,0.06) 100%)',
+                boxShadow:
+                  'inset 0 1px 1.5px rgba(255,255,255,0.34), inset 0 -1px 1px rgba(0,0,0,0.28), 0 4px 14px rgba(250,107,107,0.18)',
+              }
+            : {
+                backdropFilter: 'blur(16px) saturate(200%)',
+                WebkitBackdropFilter: 'blur(16px) saturate(200%)',
+                backgroundImage:
+                  'linear-gradient(155deg, rgba(255,255,255,0.86) 0%, rgba(250,107,107,0.16) 58%, rgba(250,107,107,0.08) 100%)',
+                boxShadow:
+                  'inset 0 1px 1.5px rgba(255,255,255,0.92), inset 0 -1px 1px rgba(250,107,107,0.10), 0 4px 12px rgba(250,107,107,0.12)',
+              }
+        ),
+      };
+    }
+
+    if (variant === 'section') {
+      return {
+        bg: item.isActive
+          ? isDark
+            ? 'rgba(250, 107, 107, 0.78)'
+            : 'rgba(250, 107, 107, 0.84)'
+          : isDark
+            ? 'rgba(255, 255, 255, 0.09)'
+            : 'rgba(255, 255, 255, 0.62)',
+        border: item.isActive
+          ? 'rgba(255, 255, 255, 0.56)'
+          : isDark
+            ? 'rgba(255, 255, 255, 0.18)'
+            : 'rgba(255, 255, 255, 0.88)',
+        specularArc: item.isActive
+          ? 'rgba(255, 255, 255, 0.62)'
+          : isDark
+            ? 'rgba(255, 255, 255, 0.26)'
+            : 'rgba(255, 255, 255, 0.95)',
+        web: webStyle(
+          item.isActive
+            ? {
+                backdropFilter: 'blur(18px) saturate(210%)',
+                WebkitBackdropFilter: 'blur(18px) saturate(210%)',
+                backgroundImage:
+                  'linear-gradient(155deg, rgba(255,255,255,0.48) 0%, rgba(255,255,255,0.10) 48%, rgba(255,255,255,0.02) 100%)',
+                boxShadow:
+                  'inset 0 1.5px 1.5px rgba(255,255,255,0.62), inset 0 -1px 2px rgba(160,30,30,0.22), 0 8px 20px rgba(250, 107, 107, 0.34)',
+              }
+            : {
+                backdropFilter: 'blur(16px) saturate(190%)',
+                WebkitBackdropFilter: 'blur(16px) saturate(190%)',
+                backgroundImage: isDark
+                  ? 'linear-gradient(160deg, rgba(255,255,255,0.18) 0%, rgba(255,255,255,0.04) 55%, rgba(255,255,255,0.01) 100%)'
+                  : 'linear-gradient(160deg, rgba(255,255,255,0.92) 0%, rgba(255,255,255,0.48) 55%, rgba(255,255,255,0.28) 100%)',
+                boxShadow: isDark
+                  ? 'inset 0 1px 1px rgba(255,255,255,0.24), inset 0 -1px 1px rgba(0,0,0,0.32), 0 4px 12px rgba(0,0,0,0.28)'
+                  : 'inset 0 1px 1.5px rgba(255,255,255,0.95), inset 0 -1px 1px rgba(15,17,21,0.06), 0 4px 12px rgba(15,17,21,0.08)',
+              }
+        ),
+      };
+    }
+
+    return null;
+  }, [isDark, item.isActive, variant]);
 
   return (
     <Pressable
@@ -386,24 +513,57 @@ const RailItemButton: React.FC<RailItemButtonProps> = ({
       style={[
         styles.railCircleBtn,
         {
-          backgroundColor: item.backgroundColor,
-          borderColor: item.borderColor ?? 'transparent',
-          borderWidth: item.borderWidth ?? 0,
+          width: itemSize,
+          height: itemSize,
+          borderRadius: itemSize / 2,
         },
+        isPureLogo
+          ? {
+              backgroundColor: 'transparent',
+              borderColor: 'transparent',
+              borderWidth: 0,
+              overflow: 'visible',
+            }
+          : isGlassButton && glassSurface
+            ? {
+                backgroundColor: glassSurface.bg,
+                borderColor: glassSurface.border,
+                borderWidth: 1,
+              }
+            : {
+                backgroundColor: item.backgroundColor,
+                borderColor: item.borderColor ?? 'transparent',
+                borderWidth: item.borderWidth ?? 0,
+              },
+        glassSurface?.web,
         webStyle({
           cursor: 'pointer',
           userSelect: 'none',
         }),
       ]}
     >
-      {item.isActive ? (
+      {!isPureLogo && isGlassButton && glassSurface ? (
+        <View
+          pointerEvents="none"
+          style={[
+            styles.buttonSpecularArc,
+            {
+              backgroundColor: glassSurface.specularArc,
+            },
+          ]}
+        />
+      ) : null}
+
+      {!isPureLogo && item.isActive ? (
         <Animated.View
           pointerEvents="none"
           style={[
             styles.activeCoralGlaze,
+            { borderRadius: itemSize / 2 },
             webStyle({
-              backgroundImage: `linear-gradient(160deg, rgba(255,255,255,0.42) 0%, rgba(255,255,255,0.04) 55%, transparent 100%)`,
-              boxShadow: `inset 0 1px 1px rgba(255,255,255,0.48), 0 0 14px ${theme.accentPrimaryBorder}`,
+              backgroundImage:
+                'linear-gradient(160deg, rgba(255,255,255,0.44) 0%, rgba(255,255,255,0.05) 55%, transparent 100%)',
+              boxShadow: `inset 0 1px 1px rgba(255,255,255,0.52), 0 0 16px ${theme.accentPrimaryBorder}`,
             }),
             activeGlossAnimatedStyle,
           ]}
@@ -419,42 +579,74 @@ const RailItemButton: React.FC<RailItemButtonProps> = ({
 
 /**
  * Cápsula vertical del Rail lateral con burbuja Liquid Glass deslizante compartida.
+ * Soporta separadores de vidrio opcionales (`dividerBefore`) entre grupos (secciones + utilidades).
  * Al mover el cursor entre botones, una sola burbuja translúcida se desliza con resorte
  * y micro-estiramiento elástico (`squish & stretch`) sin parpadear.
  */
 export const LiquidGlassRailCapsule: React.FC<LiquidGlassRailCapsuleProps> = ({
   items,
+  compact = false,
   shadowStyle,
   capsuleStyle,
 }) => {
-  const { theme } = useTheme();
+  const { theme, isDark } = useTheme();
   const reducedMotion = useReducedMotion();
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
   const hoveredIndexRef = useRef<number | null>(null);
   const prevIndexRef = useRef<number | null>(null);
 
-  const bubbleY = useSharedValue(RAIL_PADDING);
+  const railPadding = compact ? RAIL_COMPACT_PADDING : RAIL_PADDING;
+  const itemSize = compact ? RAIL_COMPACT_ITEM_SIZE : RAIL_ITEM_SIZE;
+  const railGap = compact ? RAIL_COMPACT_GAP : RAIL_GAP;
+
+  const itemYOffsets = useMemo(() => {
+    const offsets: number[] = [];
+    let cursorY = railPadding;
+    items.forEach((item, idx) => {
+      if (idx > 0) {
+        cursorY += railGap;
+        if (item.dividerBefore) {
+          cursorY += RAIL_DIVIDER_HEIGHT + railGap;
+        }
+      }
+      offsets.push(cursorY);
+      cursorY += itemSize;
+    });
+    return offsets;
+  }, [items, itemSize, railGap, railPadding]);
+
+  const bubbleY = useSharedValue(railPadding);
   const bubbleOpacity = useSharedValue(0);
   const bubbleScaleX = useSharedValue(0.86);
   const bubbleScaleY = useSharedValue(0.86);
 
   const handleItemHoverIn = useCallback(
     (index: number) => {
+      const targetItem = items[index];
       const prev = prevIndexRef.current;
       hoveredIndexRef.current = index;
       setHoveredIndex(index);
 
-      const targetY = RAIL_PADDING + index * RAIL_STEP;
-      bubbleY.value =
-        prev === null
-          ? targetY
-          : withSpring(targetY, glassMotion.glideSpring);
+      // Para el logo puro (sin borde ni fondo), ocultar la burbuja compartida
+      if (targetItem?.glassVariant === 'pureLogo') {
+        bubbleOpacity.value = withTiming(0, { duration: glassMotion.fadeMs });
+        prevIndexRef.current = index;
+        return;
+      }
+
+      const targetY = itemYOffsets[index] ?? railPadding;
+      const cameFromHidden =
+        prev === null || items[prev]?.glassVariant === 'pureLogo';
+
+      bubbleY.value = cameFromHidden
+        ? targetY
+        : withSpring(targetY, glassMotion.glideSpring);
       bubbleOpacity.value = withTiming(1, { duration: glassMotion.fadeMs });
 
       if (reducedMotion) {
         bubbleScaleX.value = 1;
         bubbleScaleY.value = 1;
-      } else if (prev !== null && prev !== index) {
+      } else if (!cameFromHidden && prev !== index) {
         // Pulso líquido elástico al cambiar entre botones adyacentes
         bubbleScaleY.value = withSequence(
           withTiming(1.16, { duration: 90 }),
@@ -471,7 +663,16 @@ export const LiquidGlassRailCapsule: React.FC<LiquidGlassRailCapsuleProps> = ({
 
       prevIndexRef.current = index;
     },
-    [bubbleOpacity, bubbleScaleX, bubbleScaleY, bubbleY, reducedMotion]
+    [
+      bubbleOpacity,
+      bubbleScaleX,
+      bubbleScaleY,
+      bubbleY,
+      itemYOffsets,
+      items,
+      railPadding,
+      reducedMotion,
+    ]
   );
 
   const clearHover = useCallback(() => {
@@ -520,9 +721,25 @@ export const LiquidGlassRailCapsule: React.FC<LiquidGlassRailCapsuleProps> = ({
       style={[
         styles.railCapsule,
         {
-          backgroundColor: theme.railBg,
-          borderColor: theme.glassBorder,
+          padding: railPadding,
+          gap: railGap,
+          backgroundColor: isDark
+            ? 'rgba(22, 25, 32, 0.58)'
+            : 'rgba(255, 255, 255, 0.56)',
+          borderColor: isDark
+            ? 'rgba(255, 255, 255, 0.16)'
+            : 'rgba(255, 255, 255, 0.85)',
         },
+        webStyle({
+          backdropFilter: 'blur(26px) saturate(200%)',
+          WebkitBackdropFilter: 'blur(26px) saturate(200%)',
+          backgroundImage: isDark
+            ? 'linear-gradient(175deg, rgba(255,255,255,0.11) 0%, rgba(255,255,255,0.03) 48%, rgba(255,255,255,0.01) 100%)'
+            : 'linear-gradient(175deg, rgba(255,255,255,0.82) 0%, rgba(255,255,255,0.44) 52%, rgba(255,255,255,0.28) 100%)',
+          boxShadow: isDark
+            ? 'inset 0 1px 1.5px rgba(255,255,255,0.22), inset 0 -1px 2px rgba(0,0,0,0.35), 0 14px 36px rgba(0,0,0,0.42)'
+            : 'inset 0 1.5px 1.5px rgba(255,255,255,0.95), inset 0 -1px 2px rgba(15,17,21,0.06), 0 14px 36px rgba(15,17,21,0.10)',
+        }),
         shadowStyle,
         capsuleStyle,
       ]}
@@ -533,6 +750,10 @@ export const LiquidGlassRailCapsule: React.FC<LiquidGlassRailCapsuleProps> = ({
         style={[
           styles.glidingBubble,
           {
+            left: railPadding,
+            width: itemSize,
+            height: itemSize,
+            borderRadius: itemSize / 2,
             backgroundColor: theme.glassBubbleFillStrong,
             borderColor: theme.glassBubbleBorder,
           },
@@ -554,14 +775,29 @@ export const LiquidGlassRailCapsule: React.FC<LiquidGlassRailCapsuleProps> = ({
       </Animated.View>
 
       {items.map((item, idx) => (
-        <RailItemButton
-          key={item.id}
-          item={item}
-          index={idx}
-          isHovered={hoveredIndex === idx}
-          onItemHoverIn={handleItemHoverIn}
-          onItemHoverOut={handleItemHoverOut}
-        />
+        <React.Fragment key={item.id}>
+          {idx > 0 && item.dividerBefore ? (
+            <View
+              pointerEvents="none"
+              style={[
+                styles.railDivider,
+                {
+                  backgroundColor: isDark
+                    ? 'rgba(255, 255, 255, 0.16)'
+                    : 'rgba(15, 17, 21, 0.12)',
+                },
+              ]}
+            />
+          ) : null}
+          <RailItemButton
+            item={item}
+            index={idx}
+            itemSize={itemSize}
+            isHovered={hoveredIndex === idx}
+            onItemHoverIn={handleItemHoverIn}
+            onItemHoverOut={handleItemHoverOut}
+          />
+        </React.Fragment>
       ))}
     </View>
   );
@@ -601,17 +837,17 @@ const styles = StyleSheet.create({
     position: 'relative',
     borderRadius: 999,
     borderWidth: 1,
-    padding: RAIL_PADDING,
-    gap: RAIL_GAP,
     alignItems: 'center',
+  },
+  railDivider: {
+    width: 24,
+    height: RAIL_DIVIDER_HEIGHT,
+    borderRadius: 999,
+    zIndex: 2,
   },
   glidingBubble: {
     position: 'absolute',
     top: 0,
-    left: RAIL_PADDING,
-    width: RAIL_ITEM_SIZE,
-    height: RAIL_ITEM_SIZE,
-    borderRadius: RAIL_ITEM_SIZE / 2,
     borderWidth: 1,
     zIndex: 1,
     overflow: 'hidden',
@@ -633,6 +869,16 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     zIndex: 2,
     overflow: 'hidden',
+  },
+  buttonSpecularArc: {
+    position: 'absolute',
+    top: 1.5,
+    left: 10,
+    right: 10,
+    height: 1.5,
+    borderRadius: 999,
+    opacity: 0.8,
+    zIndex: 1,
   },
   activeCoralGlaze: {
     ...StyleSheet.absoluteFillObject,
