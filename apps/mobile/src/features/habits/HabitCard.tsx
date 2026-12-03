@@ -1,9 +1,7 @@
-import React from 'react';
-import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import Svg, { Circle } from 'react-native-svg';
-import * as Haptics from 'expo-haptics';
+import React, { useEffect, useRef, useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import {
-  Check,
+  Calendar,
   Flame,
   Minus,
   PauseCircle,
@@ -17,35 +15,34 @@ import { useTheme } from '../../theme/ThemeContext';
 import { LiquidGlassCard } from '../../components/glass/LiquidGlassCard';
 import { resolveHabitIcon } from './habitIcons';
 import { TeslaBatteryMeter } from './TeslaBatteryMeter';
+import { triggerHabitHaptic } from './badgeCelebration';
+import { LiquidShimmerOverlay } from './animations/LiquidShimmerOverlay';
+import { AnimatedStrikethroughText } from './animations/AnimatedStrikethroughText';
+import { TeslaChargeRing } from './animations/TeslaChargeRing';
+import { SpringMorphIcon } from './animations/SpringMorphIcon';
+import { LiquidFillButton } from './animations/LiquidFillButton';
 import type { EnrichedHabitItem } from './useHabitsManager';
 
 export interface HabitCardProps {
   habit: EnrichedHabitItem;
   availableShields: number;
   onToggleBinary: (habitId: string) => void;
+  onOpenDayPicker?: (habitId: string) => void;
   onAdjustQuant: (habitId: string, delta: 1 | -1) => void;
   onToggleShield: (habitId: string) => void;
   onEdit: (habit: EnrichedHabitItem) => void;
-}
-
-function triggerLightHaptic() {
-  if (Platform.OS === 'web') return;
-  try {
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-  } catch {
-    // Ignorar en dispositivos sin soporte háptico
-  }
 }
 
 export const HabitCard: React.FC<HabitCardProps> = ({
   habit,
   availableShields,
   onToggleBinary,
+  onOpenDayPicker,
   onAdjustQuant,
   onToggleShield,
   onEdit,
 }) => {
-  const { theme } = useTheme();
+  const { theme, isDark } = useTheme();
   const IconComp = resolveHabitIcon(habit.icon);
   const isQuant = habit.habitType === 'quantitative';
   const isDone = habit.completedOnActiveDate;
@@ -53,13 +50,34 @@ export const HabitCard: React.FC<HabitCardProps> = ({
   const isPaused = habit.isPausedOnActiveDate;
   const isRestDay = !habit.isScheduledOnActiveDate && !isPaused;
   const target = Math.max(1, habit.targetPerDay);
-
-  const ringSize = 38;
-  const ringStroke = 3.2;
-  const ringRadius = (ringSize - ringStroke) / 2;
-  const ringCirc = 2 * Math.PI * ringRadius;
   const quantRatio = Math.min(1, Math.max(0, habit.activeCount / target));
-  const ringDashoffset = ringCirc - quantRatio * ringCirc;
+
+  // Paleta confirmada: Titanium + Coral (#FA6B6B) + Esmeralda (#3FB984 / #059669)
+  const emeraldColor = isDark ? '#3FB984' : '#059669';
+  const emeraldBorder = isDark
+    ? 'rgba(63, 185, 132, 0.36)'
+    : 'rgba(5, 150, 105, 0.30)';
+
+  const wasDoneRef = useRef(isDone);
+  const prevCountRef = useRef(habit.activeCount);
+  const [shimmerTick, setShimmerTick] = useState(0);
+  const [stepPulseTick, setStepPulseTick] = useState(0);
+
+  // Dispara Escena 1 (Onda de Luz Especular) al pasar a completado
+  useEffect(() => {
+    if (!wasDoneRef.current && isDone) {
+      setShimmerTick((t) => t + 1);
+    }
+    wasDoneRef.current = isDone;
+  }, [isDone]);
+
+  // Dispara pulso elástico en el anillo/ícono al sumar +1 en cuantitativos
+  useEffect(() => {
+    if (isQuant && habit.activeCount > prevCountRef.current) {
+      setStepPulseTick((t) => t + 1);
+    }
+    prevCountRef.current = habit.activeCount;
+  }, [habit.activeCount, isQuant]);
 
   const canUseShield =
     !isPaused &&
@@ -68,294 +86,341 @@ export const HabitCard: React.FC<HabitCardProps> = ({
     (isShielded || availableShields > 0);
 
   const handlePrimaryTap = () => {
-    triggerLightHaptic();
-    if (isQuant) onAdjustQuant(habit.id, 1);
-    else onToggleBinary(habit.id);
+    if (isQuant) {
+      onAdjustQuant(habit.id, 1);
+    } else {
+      if (isDone) {
+        triggerHabitHaptic('step');
+      }
+      onToggleBinary(habit.id);
+    }
   };
 
   return (
-    <LiquidGlassCard
-      noPadding
-      style={styles.card}
-      contentStyle={[
-        styles.row,
-        (isPaused || isRestDay) && !isDone && { opacity: 0.72 },
-      ]}
-    >
-      {/* Control Izquierdo: Checkbox Binario o Anillo Tesla Cuantitativo */}
-      {isQuant ? (
-        <Pressable
-          onPress={handlePrimaryTap}
-          style={styles.ringBtn}
-          accessibilityLabel={`Sumar +1 a ${habit.title}`}
-        >
-          <Svg width={ringSize} height={ringSize}>
-            <Circle
-              cx={ringSize / 2}
-              cy={ringSize / 2}
-              r={ringRadius}
-              stroke={theme.pillBg}
-              strokeWidth={ringStroke}
-              fill="none"
-            />
-            <Circle
-              cx={ringSize / 2}
-              cy={ringSize / 2}
-              r={ringRadius}
-              stroke={theme.accentPrimary}
-              strokeWidth={ringStroke}
-              strokeDasharray={`${ringCirc} ${ringCirc}`}
-              strokeDashoffset={ringDashoffset}
-              strokeLinecap="round"
-              fill="none"
-              rotation="-90"
-              origin={`${ringSize / 2}, ${ringSize / 2}`}
-            />
-          </Svg>
-          <View style={styles.ringIconOverlay} pointerEvents="none">
-            <IconComp
-              size={15}
-              color={isDone ? theme.accentPrimaryLink : theme.textPrimary}
-              strokeWidth={iconMetrics.strokeWidth}
-            />
-          </View>
-        </Pressable>
-      ) : (
-        <Pressable
-          onPress={handlePrimaryTap}
-          style={[
-            styles.checkSquare,
-            {
-              borderColor: isDone
-                ? theme.accentPrimary
-                : isShielded
-                  ? theme.accentPrimaryBorder
-                  : theme.textSecondary,
-              backgroundColor: isDone
-                ? theme.accentPrimary
-                : isShielded
-                  ? theme.accentPrimarySoft
-                  : theme.inputBg,
-            },
-          ]}
-          accessibilityLabel={`Marcar ${habit.title}`}
-        >
-          {isDone ? (
-            <Check size={15} color={theme.accentPrimaryText} strokeWidth={2.6} />
-          ) : isShielded ? (
-            <Shield size={13} color={theme.accentPrimaryLink} strokeWidth={2.2} />
-          ) : null}
-        </Pressable>
-      )}
+    <View style={styles.cardShell}>
+      <LiquidGlassCard
+        noPadding
+        style={[
+          styles.card,
+          isDone && {
+            borderColor: emeraldBorder,
+          },
+        ]}
+        contentStyle={[
+          styles.row,
+          (isPaused || isRestDay) && !isDone && { opacity: 0.72 },
+        ]}
+      >
+        {/* Escena 1: Onda de Luz Especular (Liquid Shimmer / Glass Sweep) */}
+        <LiquidShimmerOverlay
+          triggerTick={shimmerTick}
+          accentColor={emeraldColor}
+          borderRadius={radii.md}
+        />
 
-      {/* Centro: Título + Racha discreta + Batería Tesla / Estado */}
-      <Pressable onPress={handlePrimaryTap} style={styles.body}>
-        <View style={styles.titleLine}>
-          <Text
-            style={[
-              styles.title,
-              { color: theme.textPrimary },
-              isDone &&
-                !isQuant && {
-                  textDecorationLine: 'line-through',
-                  color: theme.textMuted,
-                },
-            ]}
-            numberOfLines={1}
+        {/* Control Izquierdo: Anillo de Energía (Escena 2) o Llenado Líquido + Morph (Escena 5 + 3) */}
+        {isQuant ? (
+          <Pressable
+            onPress={handlePrimaryTap}
+            style={styles.ringBtn}
+            accessibilityLabel={`Sumar +1 a ${habit.title}`}
           >
-            {habit.title}
-          </Text>
-
-          <View style={[styles.streakPill, { backgroundColor: theme.pillBg }]}>
-            <Flame size={11} color={theme.accentPrimaryLink} strokeWidth={2.1} />
-            <Text style={[styles.streakText, { color: theme.textSecondary }]}>
-              {habit.computedStreak}d · Récord {habit.computedBestStreak}d
-            </Text>
-          </View>
-
-          {habit.weeklyProgress.weeklyGoal ? (
-            <View
-              style={[
-                styles.streakPill,
-                {
-                  backgroundColor: habit.weeklyProgress.goalMet
-                    ? theme.accentPrimarySoft
-                    : theme.pillBg,
-                },
-              ]}
+            <TeslaChargeRing
+              progress={quantRatio}
+              isComplete={isDone}
+              size={40}
+              strokeWidth={3.2}
+              trackColor={theme.pillBg}
+              activeColor={theme.accentPrimary}
+              completeColor={emeraldColor}
+              stepTick={stepPulseTick}
             >
-              <Target
-                size={11}
-                color={
-                  habit.weeklyProgress.goalMet
-                    ? theme.accentPrimaryLink
-                    : theme.textSecondary
-                }
-                strokeWidth={2}
+              <SpringMorphIcon
+                iconName={habit.icon}
+                isActive={isDone}
+                pulseTick={stepPulseTick}
+                size={16}
+                inactiveColor={theme.textPrimary}
+                activeColor={emeraldColor}
+                strokeWidth={iconMetrics.strokeWidth}
               />
+            </TeslaChargeRing>
+          </Pressable>
+        ) : (
+          <LiquidFillButton
+            filled={isDone}
+            shielded={isShielded}
+            iconName={habit.icon}
+            size={36}
+            borderRadius={11}
+            fillColor={emeraldColor}
+            shieldBgColor={theme.accentPrimarySoft}
+            shieldBorderColor={theme.accentPrimaryBorder}
+            shieldIconColor={theme.accentPrimaryLink}
+            idleBgColor={theme.inputBg}
+            idleBorderColor={theme.glassBorderStrong}
+            idleIconColor={theme.textSecondary}
+            filledIconColor="#FFFFFF"
+            onPress={handlePrimaryTap}
+            accessibilityLabel={`Marcar ${habit.title}`}
+          />
+        )}
+
+        {/* Centro: Título con tachado fluido + Racha discreta + Batería Tesla / Estado */}
+        <Pressable onPress={handlePrimaryTap} style={styles.body}>
+          <View style={styles.titleLine}>
+            {!isQuant ? (
+              <AnimatedStrikethroughText
+                text={habit.title}
+                isStruck={isDone}
+                activeColor={theme.textPrimary}
+                struckColor={theme.textMuted}
+                strikeLineColor={emeraldColor}
+                style={styles.title}
+                numberOfLines={1}
+              />
+            ) : (
               <Text
                 style={[
-                  styles.streakText,
+                  styles.title,
+                  { color: isDone ? emeraldColor : theme.textPrimary },
+                ]}
+                numberOfLines={1}
+              >
+                {habit.title}
+              </Text>
+            )}
+
+            <View style={[styles.streakPill, { backgroundColor: theme.pillBg }]}>
+              <Flame size={11} color={theme.accentPrimaryLink} strokeWidth={2.1} />
+              <Text style={[styles.streakText, { color: theme.textSecondary }]}>
+                {habit.computedStreak}d · Récord {habit.computedBestStreak}d
+              </Text>
+            </View>
+
+            {habit.weeklyProgress.weeklyGoal ? (
+              <Pressable
+                onPress={() => {
+                  if (!isQuant && onOpenDayPicker) {
+                    onOpenDayPicker(habit.id);
+                  }
+                }}
+                style={[
+                  styles.streakPill,
                   {
-                    color: habit.weeklyProgress.goalMet
-                      ? theme.accentPrimaryLink
-                      : theme.textSecondary,
+                    backgroundColor: habit.weeklyProgress.goalMet
+                      ? isDark
+                        ? 'rgba(63, 185, 132, 0.16)'
+                        : 'rgba(5, 150, 105, 0.12)'
+                      : theme.pillBg,
                   },
                 ]}
               >
-                Sem {habit.weeklyProgress.completedThisWeek}/
-                {habit.weeklyProgress.weeklyGoal} · {habit.weeklyProgress.weekPoints} pts
+                <Target
+                  size={11}
+                  color={
+                    habit.weeklyProgress.goalMet
+                      ? emeraldColor
+                      : theme.textSecondary
+                  }
+                  strokeWidth={2}
+                />
+                <Text
+                  style={[
+                    styles.streakText,
+                    {
+                      color: habit.weeklyProgress.goalMet
+                        ? emeraldColor
+                        : theme.textSecondary,
+                    },
+                  ]}
+                >
+                  Sem {habit.weeklyProgress.completedThisWeek}/
+                  {habit.weeklyProgress.weeklyGoal} · {habit.weeklyProgress.weekPoints} pts
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
+
+          {isShielded ? (
+            <View style={styles.statusRow}>
+              <View
+                style={[
+                  styles.statusBadge,
+                  {
+                    backgroundColor: theme.accentPrimarySoft,
+                    borderColor: theme.accentPrimaryBorder,
+                  },
+                ]}
+              >
+                <Shield size={11} color={theme.accentPrimaryLink} strokeWidth={2.1} />
+                <Text style={[styles.statusBadgeText, { color: theme.accentPrimaryLink }]}>
+                  Escudo de Descanso activo (racha protegida)
+                </Text>
+              </View>
+            </View>
+          ) : isPaused ? (
+            <View style={styles.statusRow}>
+              <View
+                style={[
+                  styles.statusBadge,
+                  {
+                    backgroundColor: theme.warningSoft,
+                    borderColor: theme.glassBorder,
+                  },
+                ]}
+              >
+                <PauseCircle size={11} color={theme.warning} strokeWidth={2} />
+                <Text style={[styles.statusBadgeText, { color: theme.warning }]}>
+                  En pausa {habit.pausedUntil ? `hasta ${habit.pausedUntil}` : ''}
+                </Text>
+              </View>
+            </View>
+          ) : isRestDay ? (
+            <Text style={[styles.metaText, { color: theme.textMuted }]}>
+              Día libre programado · racha intacta
+            </Text>
+          ) : isQuant ? (
+            <TeslaBatteryMeter
+              current={habit.activeCount}
+              target={target}
+              unit={habit.unit}
+              isComplete={isDone}
+            />
+          ) : habit.reminderTime ? (
+            <View style={styles.binaryMetaRow}>
+              <IconComp size={12} color={theme.textMuted} strokeWidth={1.8} />
+              <Text style={[styles.metaText, { color: theme.textSecondary }]}>
+                Sugerido {habit.reminderTime}
               </Text>
             </View>
           ) : null}
-        </View>
+        </Pressable>
 
-        {isShielded ? (
-          <View style={styles.statusRow}>
-            <View
-              style={[
-                styles.statusBadge,
-                {
-                  backgroundColor: theme.accentPrimarySoft,
-                  borderColor: theme.accentPrimaryBorder,
-                },
-              ]}
-            >
-              <Shield size={11} color={theme.accentPrimaryLink} strokeWidth={2.1} />
-              <Text style={[styles.statusBadgeText, { color: theme.accentPrimaryLink }]}>
-                Escudo de Descanso activo (racha protegida)
-              </Text>
+        {/* Controles Derechos: -/+1, Selector semanal, Escudo de Descanso y Editar */}
+        <View style={styles.rightControls}>
+          {isQuant && !isPaused && !isShielded ? (
+            <View style={styles.quantSteps}>
+              <Pressable
+                onPress={() => {
+                  triggerHabitHaptic('step');
+                  onAdjustQuant(habit.id, -1);
+                }}
+                style={[
+                  styles.stepBtn,
+                  {
+                    backgroundColor: theme.pillBg,
+                    borderColor: theme.glassBorder,
+                  },
+                ]}
+                accessibilityLabel={`Restar 1 a ${habit.title}`}
+              >
+                <Minus size={13} color={theme.textSecondary} strokeWidth={2.2} />
+              </Pressable>
+              <Pressable
+                onPress={() => onAdjustQuant(habit.id, 1)}
+                style={[
+                  styles.stepPlusBtn,
+                  {
+                    backgroundColor: isDone
+                      ? isDark
+                        ? 'rgba(63, 185, 132, 0.16)'
+                        : 'rgba(5, 150, 105, 0.12)'
+                      : theme.accentPrimarySoft,
+                    borderColor: isDone
+                      ? emeraldBorder
+                      : theme.accentPrimaryBorder,
+                  },
+                ]}
+                accessibilityLabel={`Sumar 1 a ${habit.title}`}
+              >
+                <Plus
+                  size={12}
+                  color={isDone ? emeraldColor : theme.accentPrimaryLink}
+                  strokeWidth={2.3}
+                />
+                <Text
+                  style={[
+                    styles.stepPlusText,
+                    { color: isDone ? emeraldColor : theme.accentPrimaryLink },
+                  ]}
+                >
+                  1
+                </Text>
+              </Pressable>
             </View>
-          </View>
-        ) : isPaused ? (
-          <View style={styles.statusRow}>
-            <View
-              style={[
-                styles.statusBadge,
-                {
-                  backgroundColor: theme.warningSoft,
-                  borderColor: theme.glassBorder,
-                },
-              ]}
-            >
-              <PauseCircle size={11} color={theme.warning} strokeWidth={2} />
-              <Text style={[styles.statusBadgeText, { color: theme.warning }]}>
-                En pausa {habit.pausedUntil ? `hasta ${habit.pausedUntil}` : ''}
-              </Text>
-            </View>
-          </View>
-        ) : isRestDay ? (
-          <Text style={[styles.metaText, { color: theme.textMuted }]}>
-            Día libre programado · racha intacta
-          </Text>
-        ) : isQuant ? (
-          <TeslaBatteryMeter
-            current={habit.activeCount}
-            target={target}
-            unit={habit.unit}
-            isComplete={isDone}
-          />
-        ) : habit.reminderTime ? (
-          <View style={styles.binaryMetaRow}>
-            <IconComp size={12} color={theme.textMuted} strokeWidth={1.8} />
-            <Text style={[styles.metaText, { color: theme.textSecondary }]}>
-              Sugerido {habit.reminderTime}
-            </Text>
-          </View>
-        ) : null}
-      </Pressable>
+          ) : null}
 
-      {/* Controles Derechos: -/+1, Escudo de Descanso y Editar */}
-      <View style={styles.rightControls}>
-        {isQuant && !isPaused && !isShielded ? (
-          <View style={styles.quantSteps}>
+          {!isQuant && onOpenDayPicker ? (
             <Pressable
-              onPress={() => {
-                triggerLightHaptic();
-                onAdjustQuant(habit.id, -1);
-              }}
+              onPress={() => onOpenDayPicker(habit.id)}
+              hitSlop={6}
               style={[
-                styles.stepBtn,
+                styles.iconActionBtn,
                 {
                   backgroundColor: theme.pillBg,
                   borderColor: theme.glassBorder,
                 },
               ]}
-              accessibilityLabel={`Restar 1 a ${habit.title}`}
+              accessibilityLabel={`Registrar otros días de la semana para ${habit.title}`}
             >
-              <Minus size={13} color={theme.textSecondary} strokeWidth={2.2} />
+              <Calendar size={14} color={theme.textSecondary} strokeWidth={1.9} />
             </Pressable>
+          ) : null}
+
+          {(canUseShield || isShielded) && (
             <Pressable
               onPress={() => {
-                triggerLightHaptic();
-                onAdjustQuant(habit.id, 1);
+                triggerHabitHaptic('step');
+                onToggleShield(habit.id);
               }}
               style={[
-                styles.stepPlusBtn,
+                styles.iconActionBtn,
                 {
-                  backgroundColor: theme.accentPrimarySoft,
-                  borderColor: theme.accentPrimaryBorder,
+                  backgroundColor: isShielded
+                    ? theme.accentPrimary
+                    : theme.pillBg,
+                  borderColor: isShielded
+                    ? theme.accentPrimary
+                    : theme.glassBorder,
                 },
               ]}
-              accessibilityLabel={`Sumar 1 a ${habit.title}`}
+              accessibilityLabel={
+                isShielded ? 'Quitar Escudo de Descanso' : 'Usar Escudo de Descanso'
+              }
             >
-              <Plus size={12} color={theme.accentPrimaryLink} strokeWidth={2.3} />
-              <Text style={[styles.stepPlusText, { color: theme.accentPrimaryLink }]}>
-                1
-              </Text>
+              <Shield
+                size={14}
+                color={isShielded ? theme.accentPrimaryText : theme.textSecondary}
+                strokeWidth={2}
+              />
             </Pressable>
-          </View>
-        ) : null}
+          )}
 
-        {(canUseShield || isShielded) && (
           <Pressable
-            onPress={() => {
-              triggerLightHaptic();
-              onToggleShield(habit.id);
-            }}
+            onPress={() => onEdit(habit)}
+            hitSlop={8}
             style={[
               styles.iconActionBtn,
               {
-                backgroundColor: isShielded
-                  ? theme.accentPrimary
-                  : theme.pillBg,
-                borderColor: isShielded
-                  ? theme.accentPrimary
-                  : theme.glassBorder,
+                backgroundColor: theme.pillBg,
+                borderColor: 'transparent',
               },
             ]}
-            accessibilityLabel={
-              isShielded ? 'Quitar Escudo de Descanso' : 'Usar Escudo de Descanso'
-            }
+            accessibilityLabel={`Editar ${habit.title}`}
           >
-            <Shield
-              size={14}
-              color={isShielded ? theme.accentPrimaryText : theme.textSecondary}
-              strokeWidth={2}
-            />
+            <Pencil size={14} color={theme.textSecondary} strokeWidth={1.9} />
           </Pressable>
-        )}
-
-        <Pressable
-          onPress={() => onEdit(habit)}
-          hitSlop={8}
-          style={[
-            styles.iconActionBtn,
-            {
-              backgroundColor: theme.pillBg,
-              borderColor: 'transparent',
-            },
-          ]}
-          accessibilityLabel={`Editar ${habit.title}`}
-        >
-          <Pencil size={14} color={theme.textSecondary} strokeWidth={1.9} />
-        </Pressable>
-      </View>
-    </LiquidGlassCard>
+        </View>
+      </LiquidGlassCard>
+    </View>
   );
 };
 
 const styles = StyleSheet.create({
+  cardShell: {
+    position: 'relative',
+  },
   card: {
     borderRadius: radii.md,
   },
@@ -365,23 +430,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: 13,
     gap: spacing.md,
-  },
-  checkSquare: {
-    width: 28,
-    height: 28,
-    borderRadius: 9,
-    borderWidth: 1.8,
-    alignItems: 'center',
-    justifyContent: 'center',
+    position: 'relative',
+    overflow: 'hidden',
   },
   ringBtn: {
-    width: 38,
-    height: 38,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  ringIconOverlay: {
-    position: 'absolute',
+    width: 40,
+    height: 40,
     alignItems: 'center',
     justifyContent: 'center',
   },

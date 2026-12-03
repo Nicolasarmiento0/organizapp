@@ -55,6 +55,15 @@ export interface WeeklyScoreTotals {
   weeklyGoalsMetTotal: number;
 }
 
+export interface DayCompletionSnapshot {
+  dateKey: string;
+  completedCount: number;
+  totalScheduled: number;
+  percent: number;
+  isDayComplete: boolean;
+  perfectDayStreak: number;
+}
+
 /**
  * Desplaza una fecha `YYYY-MM-DD` en calendario local sin deriva por zona horaria.
  */
@@ -485,8 +494,8 @@ export function computeHabitWeeklyProgress(
 }
 
 /**
- * Agrega el puntaje semanal actual y el acumulado de las últimas 12 semanas
- * para alimentar las insignias de cumplimiento.
+ * Agrega el puntaje semanal actual y el acumulado histórico real
+ * (sin tope de 12 semanas) para alimentar las insignias de cumplimiento (hasta 3.000+ pts).
  */
 export function computeWeeklyScoreTotals(
   habits: HabitRecord[],
@@ -501,11 +510,6 @@ export function computeWeeklyScoreTotals(
   let totalAchievementScore = 0;
   let weeklyGoalsMetTotal = 0;
 
-  const weekRefs = Array.from({ length: 12 }, (_, w) =>
-    shiftDateKey(todayKey, -w * 7)
-  );
-  const earliestWeekStart = getWeekDateKeys(weekRefs[weekRefs.length - 1]!)[0]!;
-
   for (const habit of activeHabits) {
     const habitLogs = activeLogs.filter((l) => l.habitId === habit.id);
 
@@ -514,21 +518,37 @@ export function computeWeeklyScoreTotals(
       currentWeekScore += current.weekPoints;
       currentWeekMaxScore += current.maxWeekPoints;
 
-      for (const weekRef of weekRefs) {
-        const weekProg = computeHabitWeeklyProgress(habit, habitLogs, weekRef);
-        totalAchievementScore += weekProg.weekPoints;
-        if (weekProg.goalMet) {
+      // Agrupar todos los logs completados históricos por inicio de semana (Lunes)
+      const completedByWeek = new Map<string, Set<string>>();
+      for (const log of habitLogs) {
+        if (!isCompletedLog(log) || log.dateKey > todayKey) continue;
+        const weekStartKey = getWeekDateKeys(log.dateKey)[0]!;
+        let daysSet = completedByWeek.get(weekStartKey);
+        if (!daysSet) {
+          daysSet = new Set<string>();
+          completedByWeek.set(weekStartKey, daysSet);
+        }
+        daysSet.add(log.dateKey);
+      }
+
+      for (const daysSet of completedByWeek.values()) {
+        const completedInWeek = daysSet.size;
+        totalAchievementScore += computeWeeklyGoalPoints(
+          completedInWeek,
+          habit.weeklyGoal
+        );
+        if (completedInWeek >= habit.weeklyGoal) {
           weeklyGoalsMetTotal += 1;
         }
       }
     } else {
-      const recentCompleted = habitLogs.filter(
-        (l) =>
-          l.dateKey >= earliestWeekStart &&
-          l.dateKey <= todayKey &&
-          isCompletedLog(l)
-      ).length;
-      totalAchievementScore += recentCompleted * 15;
+      const uniqueCompletedDates = new Set<string>();
+      for (const log of habitLogs) {
+        if (isCompletedLog(log) && log.dateKey <= todayKey) {
+          uniqueCompletedDates.add(log.dateKey);
+        }
+      }
+      totalAchievementScore += uniqueCompletedDates.size * 15;
     }
   }
 
@@ -537,5 +557,102 @@ export function computeWeeklyScoreTotals(
     currentWeekMaxScore,
     totalAchievementScore,
     weeklyGoalsMetTotal,
+  };
+}
+
+/**
+ * Calcula el estado de cumplimiento del día (`dateKey`) y la racha consecutiva
+ * de días al 100% ("Días Perfectos seguidos") para activar el Nivel 2 (Streak Ignition + Odómetro).
+ */
+export function computeDayCompletionSnapshot(
+  habits: HabitRecord[],
+  allLogs: HabitLogRecord[],
+  dateKey: string
+): DayCompletionSnapshot {
+  const activeHabits = habits.filter((h) => !h.deletedAt && !h.isArchived);
+  const activeLogs = allLogs.filter((l) => !l.deletedAt);
+
+  const scheduledSetByHabit = new Map<string, Set<number>>();
+  for (const h of activeHabits) {
+    scheduledSetByHabit.set(h.id, new Set(parseScheduledDays(h.scheduledDays)));
+  }
+
+  const logLookup = new Map<string, HabitLogRecord>();
+  let earliestDateKey: string | null = null;
+  for (const log of activeLogs) {
+    logLookup.set(`${log.habitId}_${log.dateKey}`, log);
+    if (!earliestDateKey || log.dateKey < earliestDateKey) {
+      earliestDateKey = log.dateKey;
+    }
+  }
+
+  const evaluateDate = (targetKey: string) => {
+    const dow = getDayOfWeekFromDateKey(targetKey);
+    let scheduledCount = 0;
+    let completedCount = 0;
+
+    for (const habit of activeHabits) {
+      const log = logLookup.get(`${habit.id}_${targetKey}`);
+      const paused =
+        isHabitPausedOnDate(habit, targetKey) || log?.status === 'paused';
+      if (paused) continue;
+
+      if (log?.status === 'rest_shield') continue;
+
+      const scheduled = scheduledSetByHabit.get(habit.id)?.has(dow) ?? true;
+      if (scheduled) {
+        scheduledCount += 1;
+        if (isCompletedLog(log)) {
+          completedCount += 1;
+        }
+      }
+    }
+
+    return { scheduledCount, completedCount };
+  };
+
+  const todayEval = evaluateDate(dateKey);
+  const percent =
+    todayEval.scheduledCount > 0
+      ? Math.round((todayEval.completedCount / todayEval.scheduledCount) * 100)
+      : 0;
+  const isDayComplete =
+    todayEval.scheduledCount > 0 &&
+    todayEval.completedCount >= todayEval.scheduledCount;
+
+  const earliestDiff = earliestDateKey
+    ? diffDaysBetweenKeys(earliestDateKey, dateKey)
+    : 60;
+  const lookbackDays = Math.min(3650, Math.max(60, earliestDiff + 2));
+
+  let perfectDayStreak = 0;
+  for (let offset = 0; offset < lookbackDays; offset++) {
+    const cursorKey = shiftDateKey(dateKey, -offset);
+    const { scheduledCount, completedCount } = evaluateDate(cursorKey);
+
+    if (scheduledCount === 0) {
+      continue;
+    }
+
+    if (completedCount >= scheduledCount) {
+      perfectDayStreak += 1;
+      continue;
+    }
+
+    // Período de gracia para el día de referencia mientras está en curso
+    if (offset === 0) {
+      continue;
+    }
+
+    break;
+  }
+
+  return {
+    dateKey,
+    completedCount: todayEval.completedCount,
+    totalScheduled: todayEval.scheduledCount,
+    percent,
+    isDayComplete,
+    perfectDayStreak,
   };
 }

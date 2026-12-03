@@ -28,6 +28,7 @@ export interface DashboardTelemetry {
   habitPercent: number;
   completedHabits: number;
   totalHabits: number;
+  dailyPerfectStreak: number;
   tasksCompleted: number;
   tasksTotal: number;
   pendingTasks: number;
@@ -217,6 +218,7 @@ export function useDashboardData(userId = '') {
       habitPercent,
       completedHabits,
       totalHabits,
+      dailyPerfectStreak: badgesSummary.dailyPerfectStreak,
       tasksCompleted: metrics.completedTasks,
       tasksTotal: metrics.totalTasks,
       pendingTasks: metrics.pendingTasks,

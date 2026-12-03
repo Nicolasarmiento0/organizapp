@@ -29,7 +29,7 @@ import {
   type RestShieldStats,
 } from './streakEngine';
 import {
-  captureUnlockedBadgeIds,
+  captureHabitSaveSnapshot,
   celebrateAfterHabitLogSave,
 } from './badgeCelebration';
 
@@ -302,7 +302,7 @@ export function useHabitsManager(userId = '') {
         !existingLog ||
         Boolean(existingLog.deletedAt) ||
         (!existingLog.isCompleted && existingLog.status !== 'completed');
-      const beforeUnlockedIds = captureUnlockedBadgeIds(todayKey);
+      const beforeSnapshot = captureHabitSaveSnapshot(todayKey);
 
       localStore.upsertHabitLog({
         id: logId,
@@ -318,7 +318,9 @@ export function useHabitsManager(userId = '') {
       });
 
       recalculateAndPersistHabitStreak(habitId, todayKey);
-      celebrateAfterHabitLogSave(todayKey, beforeUnlockedIds, willComplete);
+      celebrateAfterHabitLogSave(todayKey, beforeSnapshot, willComplete, {
+        habitId,
+      });
       notifyDatabaseChanged();
       triggerBackgroundSync();
     },
@@ -344,7 +346,7 @@ export function useHabitsManager(userId = '') {
       const now = nextMonotonicTimestamp(
         Math.max(habit.updatedAt, existingLog?.updatedAt ?? 0)
       );
-      const beforeUnlockedIds = captureUnlockedBadgeIds(todayKey);
+      const beforeSnapshot = captureHabitSaveSnapshot(todayKey);
 
       localStore.upsertHabitLog({
         id: logId,
@@ -362,8 +364,12 @@ export function useHabitsManager(userId = '') {
       recalculateAndPersistHabitStreak(habitId, todayKey);
       celebrateAfterHabitLogSave(
         todayKey,
-        beforeUnlockedIds,
-        !wasCompleted && isCompleted
+        beforeSnapshot,
+        !wasCompleted && isCompleted,
+        {
+          habitId,
+          isStepIncrement: delta > 0 && !isCompleted,
+        }
       );
       notifyDatabaseChanged();
       triggerBackgroundSync();
@@ -388,7 +394,7 @@ export function useHabitsManager(userId = '') {
         return;
       }
 
-      const beforeUnlockedIds = captureUnlockedBadgeIds(todayKey);
+      const beforeSnapshot = captureHabitSaveSnapshot(todayKey);
 
       localStore.upsertHabitLog({
         id: logId,
@@ -405,7 +411,7 @@ export function useHabitsManager(userId = '') {
 
       recalculateAndPersistHabitStreak(habitId, todayKey);
       if (!isCurrentlyShielded) {
-        celebrateAfterHabitLogSave(todayKey, beforeUnlockedIds, false);
+        celebrateAfterHabitLogSave(todayKey, beforeSnapshot, false, { habitId });
       }
       notifyDatabaseChanged();
       triggerBackgroundSync();

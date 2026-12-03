@@ -15,6 +15,8 @@ import { FireIcon } from '@solar-icons/react-native/bold-duotone/fire';
 import { CupStarIcon } from '@solar-icons/react-native/bold-duotone/cup-star';
 import { MedalRibbonsStarIcon } from '@solar-icons/react-native/bold-duotone/medal-ribbons-star';
 import { CrownIcon } from '@solar-icons/react-native/bold-duotone/crown';
+import { CrownStarIcon } from '@solar-icons/react-native/bold-duotone/crown-star';
+import { DiamondIcon } from '@solar-icons/react-native/bold-duotone/diamond';
 import { StarIcon } from '@solar-icons/react-native/bold-duotone/star';
 import { StarsMinimalisticIcon } from '@solar-icons/react-native/bold-duotone/stars-minimalistic';
 import { ShieldCheckIcon } from '@solar-icons/react-native/bold-duotone/shield-check';
@@ -130,6 +132,20 @@ import { Forward2Icon } from '@solar-icons/react-native/linear/forward-2';
 import { LinkIcon } from '@solar-icons/react-native/linear/link';
 import { BackspaceIcon } from '@solar-icons/react-native/linear/backspace';
 
+// Solar Linear — variantes contorno fino para Spring Icon Morph en hábitos
+import { FireIcon as FireLinearIcon } from '@solar-icons/react-native/linear/fire';
+import { BoltIcon as BoltLinearIcon } from '@solar-icons/react-native/linear/bolt';
+import { WaterdropsIcon as WaterdropsLinearIcon } from '@solar-icons/react-native/linear/waterdrops';
+import { BookBookmarkIcon as BookBookmarkLinearIcon } from '@solar-icons/react-native/linear/book-bookmark';
+import { HeartPulse2Icon as HeartPulse2LinearIcon } from '@solar-icons/react-native/linear/heart-pulse-2';
+import { DumbbellLargeMinimalisticIcon as DumbbellLinearIcon } from '@solar-icons/react-native/linear/dumbbell-large-minimalistic';
+import { MoonStarsIcon as MoonStarsLinearIcon } from '@solar-icons/react-native/linear/moon-stars';
+import { BrainIcon as BrainLinearIcon } from '@solar-icons/react-native/linear/brain';
+import { HeartIcon as HeartLinearIcon } from '@solar-icons/react-native/linear/heart';
+import { CupHotIcon as CupHotLinearIcon } from '@solar-icons/react-native/linear/cup-hot';
+import { StarsMinimalisticIcon as StarsMinimalisticLinearIcon } from '@solar-icons/react-native/linear/stars-minimalistic';
+import { TargetIcon as TargetLinearIcon } from '@solar-icons/react-native/linear/target';
+
 export interface AppIconProps {
   size?: number;
   color?: string;
@@ -178,6 +194,8 @@ export const Flame = createDuotoneIcon(FireIcon, 0.44);
 export const Trophy = createDuotoneIcon(CupStarIcon, 0.45);
 export const Award = createDuotoneIcon(MedalRibbonsStarIcon, 0.45);
 export const Crown = createDuotoneIcon(CrownIcon, 0.45);
+export const CrownStar = createDuotoneIcon(CrownStarIcon, 0.45);
+export const Diamond = createDuotoneIcon(DiamondIcon, 0.45);
 export const Star = createDuotoneIcon(StarIcon, 0.45);
 export const Sparkles = createDuotoneIcon(StarsMinimalisticIcon, 0.45);
 export const Shield = createDuotoneIcon(ShieldCheckIcon, 0.42);
@@ -296,3 +314,17 @@ export const Minimize2 = createLinearIcon(MinimizeIcon);
 export const MoveRight = createLinearIcon(Forward2Icon);
 export const Link = createLinearIcon(LinkIcon);
 export const Backspace = createLinearIcon(BackspaceIcon);
+
+// Variantes contorno fino (Linear) para Spring Icon Morph en hábitos
+export const FlameOutline = createLinearIcon(FireLinearIcon);
+export const ZapOutline = createLinearIcon(BoltLinearIcon);
+export const DropletsOutline = createLinearIcon(WaterdropsLinearIcon);
+export const BookOpenOutline = createLinearIcon(BookBookmarkLinearIcon);
+export const ActivityOutline = createLinearIcon(HeartPulse2LinearIcon);
+export const DumbbellOutline = createLinearIcon(DumbbellLinearIcon);
+export const MoonOutline = createLinearIcon(MoonStarsLinearIcon);
+export const BrainOutline = createLinearIcon(BrainLinearIcon);
+export const HeartOutline = createLinearIcon(HeartLinearIcon);
+export const CoffeeOutline = createLinearIcon(CupHotLinearIcon);
+export const SparklesOutline = createLinearIcon(StarsMinimalisticLinearIcon);
+export const TargetOutline = createLinearIcon(TargetLinearIcon);

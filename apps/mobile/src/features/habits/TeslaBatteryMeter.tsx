@@ -18,12 +18,17 @@ export const TeslaBatteryMeter: React.FC<TeslaBatteryMeterProps> = ({
   unit,
   isComplete = false,
 }) => {
-  const { theme } = useTheme();
+  const { theme, isDark } = useTheme();
   const safeTarget = Math.max(1, target);
   const ratio = Math.min(1, Math.max(0, current / safeTarget));
   const percent = Math.round(ratio * 100);
   const segmentCount = safeTarget <= 10 ? safeTarget : 10;
   const exactFilledUnits = ratio * segmentCount;
+  const activeFillColor = isComplete
+    ? isDark
+      ? '#3FB984'
+      : '#059669'
+    : theme.accentPrimary;
 
   return (
     <View style={styles.wrapper}>
@@ -42,7 +47,7 @@ export const TeslaBatteryMeter: React.FC<TeslaBatteryMeterProps> = ({
                   {
                     backgroundColor: theme.pillBg,
                     borderColor: isFull
-                      ? theme.accentPrimary
+                      ? activeFillColor
                       : theme.glassBorder,
                   },
                 ]}
@@ -51,7 +56,7 @@ export const TeslaBatteryMeter: React.FC<TeslaBatteryMeterProps> = ({
                   <View
                     style={[
                       styles.cellFillFull,
-                      { backgroundColor: theme.accentPrimary },
+                      { backgroundColor: activeFillColor },
                     ]}
                   />
                 ) : isPartial ? (
@@ -60,7 +65,7 @@ export const TeslaBatteryMeter: React.FC<TeslaBatteryMeterProps> = ({
                       styles.cellFillFull,
                       {
                         width: `${Math.round(cellFill * 100)}%`,
-                        backgroundColor: theme.accentPrimary,
+                        backgroundColor: activeFillColor,
                         opacity: 0.75,
                       },
                     ]}
@@ -77,7 +82,7 @@ export const TeslaBatteryMeter: React.FC<TeslaBatteryMeterProps> = ({
             styles.terminalCap,
             {
               backgroundColor: isComplete
-                ? theme.accentPrimary
+                ? activeFillColor
                 : theme.glassBorderStrong,
             },
           ]}
@@ -88,7 +93,7 @@ export const TeslaBatteryMeter: React.FC<TeslaBatteryMeterProps> = ({
         style={[
           styles.readoutText,
           {
-            color: isComplete ? theme.accentPrimaryLink : theme.textSecondary,
+            color: isComplete ? activeFillColor : theme.textSecondary,
           },
         ]}
       >

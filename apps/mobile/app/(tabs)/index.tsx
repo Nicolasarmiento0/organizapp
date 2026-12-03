@@ -57,7 +57,10 @@ import {
   useDashboardData,
 } from '../../src/features/dashboard';
 import {
+  AnimatedBadgeMedallion,
   BinaryHabitDayPickerModal,
+  DashboardHabitMiniRow,
+  replayBadgeCelebration,
   resolveBadgeIcon,
 } from '../../src/features/habits';
 import {
@@ -552,13 +555,7 @@ export default function DashboardBentoScreen() {
                 {searchResults.habits.map((h) => (
                   <Pressable
                     key={h.id}
-                    onPress={() => {
-                      if (h.habitType === 'quantitative') {
-                        handleQuickHabitTap(h.id);
-                      } else {
-                        setDayPickerHabitId(h.id);
-                      }
-                    }}
+                    onPress={() => handleQuickHabitTap(h.id)}
                     style={[styles.searchHitRow, { borderColor: theme.divider }]}
                   >
                     <Flame size={14} color={theme.textSecondary} strokeWidth={2} />
@@ -836,81 +833,14 @@ export default function DashboardBentoScreen() {
 
               <View style={styles.habitsSplitRow}>
                 <View style={styles.habitsChecklistCol}>
-                  {habits.slice(0, 4).map((habit) => {
-                    const done = habit.completedOnActiveDate;
-                    const isQuant = habit.habitType === 'quantitative';
-                    const target = Math.max(1, habit.targetPerDay);
-                    return (
-                      <Pressable
-                        key={habit.id}
-                        onPress={() => {
-                          if (isQuant) {
-                            handleQuickHabitTap(habit.id);
-                          } else {
-                            setDayPickerHabitId(habit.id);
-                          }
-                        }}
-                        style={[
-                          styles.habitMiniRow,
-                          {
-                            backgroundColor: theme.cardElevated,
-                            borderColor: done
-                              ? theme.accentPrimaryBorder
-                              : theme.glassBorder,
-                          },
-                        ]}
-                      >
-                        <View
-                          style={[
-                            styles.habitCheckBox,
-                            {
-                              borderColor: done
-                                ? theme.accentPrimary
-                                : theme.textSecondary,
-                              backgroundColor: done
-                                ? theme.accentPrimary
-                                : 'transparent',
-                            },
-                          ]}
-                        >
-                          {done ? (
-                            <Check
-                              size={12}
-                              color={theme.accentPrimaryText}
-                              strokeWidth={2.7}
-                            />
-                          ) : isQuant ? (
-                            <Plus
-                              size={11}
-                              color={theme.accentPrimaryLink}
-                              strokeWidth={2.5}
-                            />
-                          ) : null}
-                        </View>
-                        <Text
-                          style={[
-                            styles.habitMiniTitle,
-                            { color: theme.textPrimary },
-                            done &&
-                            !isQuant && {
-                              textDecorationLine: 'line-through',
-                              color: theme.textMuted,
-                            },
-                          ]}
-                          numberOfLines={1}
-                        >
-                          {habit.title}
-                        </Text>
-                        <Text style={[styles.habitMiniStreak, { color: theme.accentPrimaryLink }]}>
-                          {isQuant
-                            ? `${habit.activeCount}/${target}`
-                            : habit.weeklyProgress.weeklyGoal
-                              ? `${habit.weeklyProgress.completedThisWeek}/${habit.weeklyProgress.weeklyGoal} sem`
-                              : `${habit.computedStreak}d`}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
+                  {habits.slice(0, 4).map((habit) => (
+                    <DashboardHabitMiniRow
+                      key={habit.id}
+                      habit={habit}
+                      onQuickTap={handleQuickHabitTap}
+                      onOpenDayPicker={(id) => setDayPickerHabitId(id)}
+                    />
+                  ))}
                 </View>
 
                 <View style={styles.ringWrapper}>
@@ -919,6 +849,8 @@ export default function DashboardBentoScreen() {
                     size={90}
                     strokeWidth={8}
                     label="Hoy"
+                    streakDays={telemetry.dailyPerfectStreak}
+                    listenToDayPerfect
                   />
                 </View>
               </View>
@@ -932,19 +864,39 @@ export default function DashboardBentoScreen() {
                   ? resolveBadgeIcon(nextBadge.icon)
                   : Trophy;
                 const progressPct = nextBadge ? nextBadge.progressPercent : 100;
+                const showcaseBadges = [
+                  ...badgesSummary.badges.filter((b) => b.unlocked),
+                  ...badgesSummary.badges.filter((b) => !b.unlocked),
+                ].slice(0, 6);
 
                 return (
                   <>
                     <View style={styles.cardHeaderRow}>
                       <View style={styles.cardTitleWithBadge}>
-                        <NextBadgeIcon
-                          size={18}
-                          color={theme.accentPrimaryLink}
-                          strokeWidth={2}
-                        />
-                        <Text style={[styles.cardTitle, { color: theme.textPrimary }]}>
-                          {nextBadge ? 'Próxima Insignia' : 'Insignias'}
-                        </Text>
+                        {nextBadge ? (
+                          <AnimatedBadgeMedallion
+                            badge={nextBadge}
+                            size={34}
+                            enableFloat={false}
+                            showShimmer={false}
+                          />
+                        ) : (
+                          <NextBadgeIcon
+                            size={18}
+                            color={theme.accentPrimaryLink}
+                            strokeWidth={2}
+                          />
+                        )}
+                        <View>
+                          <Text style={[styles.cardTitle, { color: theme.textPrimary }]}>
+                            {nextBadge ? 'Próxima Insignia' : 'Insignias'}
+                          </Text>
+                          {nextBadge ? (
+                            <Text style={[styles.cardSubtitle, { color: theme.textSecondary }]}>
+                              {nextBadge.title} · {nextBadge.conditionLabel}
+                            </Text>
+                          ) : null}
+                        </View>
                       </View>
                       <Pressable
                         onPress={() => router.push('/(tabs)/habits')}
@@ -959,8 +911,8 @@ export default function DashboardBentoScreen() {
 
                     <Text style={[styles.rewardMetaTitle, { color: theme.textSecondary }]}>
                       {nextBadge
-                        ? `${nextBadge.title} · ${nextBadge.description}`
-                        : '¡Completaste todas las insignias disponibles!'}
+                        ? `“${nextBadge.motivationalPhrase}”`
+                        : '¡Completaste las 24 insignias disponibles!'}
                     </Text>
 
                     <View style={[styles.linearTrack, { backgroundColor: theme.pillBg }]}>
@@ -977,44 +929,36 @@ export default function DashboardBentoScreen() {
 
                     <View style={styles.rewardBoundsRow}>
                       <Text style={[styles.rewardBoundText, { color: theme.textMuted }]}>
-                        {nextBadge ? nextBadge.progressLabel : '100% completado'}
+                        {nextBadge ? nextBadge.subtitleLabel : '100% completado'}
                       </Text>
                       <Text style={[styles.rewardBoundText, { color: theme.textPrimary }]}>
                         {telemetry.unlockedBadges}/{telemetry.totalBadges} logradas
                       </Text>
                     </View>
 
-                    {/* Mini medallones */}
+                    {/* Mini medallones 3D Fluency */}
                     <View style={styles.miniBadgesRow}>
-                      {badgesSummary.badges.slice(0, 6).map((b) => {
-                        const BIcon = resolveBadgeIcon(b.icon);
-                        return (
-                          <Pressable
-                            key={b.id}
-                            onPress={() => router.push('/(tabs)/habits')}
-                            style={[
-                              styles.miniMedallion,
-                              {
-                                backgroundColor: b.unlocked
-                                  ? theme.accentPrimarySoft
-                                  : theme.pillBg,
-                                borderColor: b.unlocked
-                                  ? theme.accentPrimaryBorder
-                                  : theme.glassBorder,
-                              },
-                            ]}
-                            accessibilityLabel={b.title}
-                          >
-                            <BIcon
-                              size={14}
-                              color={
-                                b.unlocked ? theme.accentPrimaryLink : theme.textMuted
-                              }
-                              strokeWidth={2}
-                            />
-                          </Pressable>
-                        );
-                      })}
+                      {showcaseBadges.map((b, idx) => (
+                        <Pressable
+                          key={b.id}
+                          onPress={() => {
+                            if (b.unlocked) {
+                              replayBadgeCelebration(b);
+                            } else {
+                              router.push('/(tabs)/habits');
+                            }
+                          }}
+                          accessibilityLabel={`${b.title}: ${b.motivationalPhrase}`}
+                        >
+                          <AnimatedBadgeMedallion
+                            badge={b}
+                            size={36}
+                            index={idx}
+                            enableFloat={false}
+                            showShimmer={b.unlocked}
+                          />
+                        </Pressable>
+                      ))}
                     </View>
                   </>
                 );

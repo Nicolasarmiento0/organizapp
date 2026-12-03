@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -11,7 +12,10 @@ import {
   Calendar,
   CheckCircle2,
   Crown,
+  CrownStar,
+  Diamond,
   Flame,
+  Rocket,
   Shield,
   Sparkles,
   Star,
@@ -28,6 +32,7 @@ import { AnimatedBadgeMedallion } from './AnimatedBadgeMedallion';
 import { replayBadgeCelebration } from './badgeCelebration';
 import {
   BADGE_TIER_META,
+  formatSpanishInt,
   type BadgesSummary,
   type HabitBadgeCategory,
   type HabitBadgeIconName,
@@ -47,6 +52,12 @@ const BADGE_ICON_MAP: Record<HabitBadgeIconName, AppIcon> = {
   Crown,
   Star,
   Calendar,
+  Diamond,
+  Rocket,
+  Laurel: CrownStar,
+  MindShield: Shield,
+  MasterMedal: Award,
+  EternalFlame: Flame,
 };
 
 export function resolveBadgeIcon(name: HabitBadgeIconName): AppIcon {
@@ -64,12 +75,13 @@ export const HabitBadgesPanel: React.FC<HabitBadgesPanelProps> = ({
 }) => {
   const { width } = useWindowDimensions();
   const isWide = width >= 640;
-  const { theme } = useTheme();
+  const { theme, isDark } = useTheme();
   const [filterTab, setFilterTab] = useState<BadgeFilterTab>('all');
   const [expanded, setExpanded] = useState(false);
   const [selectedBadgeId, setSelectedBadgeId] = useState<string | null>(
     () => summary.nextBadge?.id ?? summary.badges[0]?.id ?? null
   );
+  const [hoveredBadgeId, setHoveredBadgeId] = useState<string | null>(null);
   const [tapBounceMap, setTapBounceMap] = useState<Record<string, number>>({});
 
   const triggerBadgeReplay = (badge: HabitBadgeProgress) => {
@@ -89,12 +101,16 @@ export const HabitBadgesPanel: React.FC<HabitBadgesPanelProps> = ({
         ? summary.badges
         : summary.badges.filter((b) => b.category === filterTab);
 
+    if (filterTab === 'streaks') {
+      return [...pool].sort((a, b) => a.order - b.order);
+    }
+
     return [...pool].sort((a, b) => {
       if (a.unlocked !== b.unlocked) return a.unlocked ? -1 : 1;
       if (!a.unlocked && b.progressPercent !== a.progressPercent) {
         return b.progressPercent - a.progressPercent;
       }
-      return a.target - b.target;
+      return a.order - b.order;
     });
   }, [summary.badges, filterTab]);
 
@@ -104,13 +120,16 @@ export const HabitBadgesPanel: React.FC<HabitBadgesPanelProps> = ({
   }, [expanded, filteredBadges]);
 
   const inspectedBadge = useMemo<HabitBadgeProgress | null>(() => {
+    const activeId = hoveredBadgeId ?? selectedBadgeId;
     return (
-      summary.badges.find((b) => b.id === selectedBadgeId) ??
+      summary.badges.find((b) => b.id === activeId) ??
       summary.nextBadge ??
       summary.badges[0] ??
       null
     );
-  }, [summary, selectedBadgeId]);
+  }, [summary, hoveredBadgeId, selectedBadgeId]);
+
+  const emeraldColor = isDark ? '#3FB984' : '#059669';
 
   return (
     <LiquidGlassCard style={styles.card} contentStyle={styles.content}>
@@ -121,7 +140,7 @@ export const HabitBadgesPanel: React.FC<HabitBadgesPanelProps> = ({
             Insignias de Cumplimiento
           </Text>
           <Text style={[styles.subtitle, { color: theme.textSecondary }]}>
-            {summary.totalAchievementScore} pts acumulados
+            {formatSpanishInt(summary.totalAchievementScore)} pts acumulados
             {summary.currentWeekMaxScore > 0
               ? ` · Semana: ${summary.currentWeekScore}/${summary.currentWeekMaxScore} pts`
               : ''}
@@ -201,11 +220,28 @@ export const HabitBadgesPanel: React.FC<HabitBadgesPanelProps> = ({
         {visibleBadges.map((badge, idx) => {
           const isSelected = inspectedBadge?.id === badge.id;
           const tierMeta = BADGE_TIER_META[badge.tier];
+          const tierAccent =
+            badge.tier === 'platinum' && !isDark
+              ? theme.textPrimary
+              : tierMeta.accentColor;
+
+          const webTooltipProps =
+            Platform.OS === 'web'
+              ? ({
+                  title: `${badge.title} (${badge.conditionLabel}) — ${badge.motivationalPhrase}`,
+                } as Record<string, string>)
+              : undefined;
 
           return (
             <Pressable
               key={badge.id}
               onPress={() => triggerBadgeReplay(badge)}
+              onHoverIn={() => setHoveredBadgeId(badge.id)}
+              onHoverOut={() =>
+                setHoveredBadgeId((prev) => (prev === badge.id ? null : prev))
+              }
+              accessibilityLabel={`${badge.title}. ${badge.motivationalPhrase}`}
+              {...webTooltipProps}
               style={[
                 styles.badgeTile,
                 {
@@ -221,9 +257,10 @@ export const HabitBadgesPanel: React.FC<HabitBadgesPanelProps> = ({
             >
               <AnimatedBadgeMedallion
                 badge={badge}
-                size={50}
+                size={52}
                 index={idx}
                 replayTick={tapBounceMap[badge.id] ?? 0}
+                showShortTag
               />
 
               <Text
@@ -253,10 +290,13 @@ export const HabitBadgesPanel: React.FC<HabitBadgesPanelProps> = ({
                   <Text
                     style={[
                       styles.unlockedTag,
-                      { color: theme.accentPrimaryLink },
+                      { color: tierAccent },
                     ]}
+                    numberOfLines={1}
                   >
-                    {tierMeta.label}
+                    {badge.id === 'weekly_goal_met'
+                      ? badge.subtitleLabel
+                      : tierMeta.label}
                   </Text>
                 </View>
               ) : (
@@ -272,7 +312,10 @@ export const HabitBadgesPanel: React.FC<HabitBadgesPanelProps> = ({
                         styles.miniProgressFill,
                         {
                           width: `${Math.max(6, badge.progressPercent)}%`,
-                          backgroundColor: theme.accentPrimary,
+                          backgroundColor:
+                            badge.progressPercent >= 75
+                              ? emeraldColor
+                              : theme.accentPrimary,
                         },
                       ]}
                     />
@@ -281,7 +324,7 @@ export const HabitBadgesPanel: React.FC<HabitBadgesPanelProps> = ({
                     style={[styles.progressMiniLabel, { color: theme.textMuted }]}
                     numberOfLines={1}
                   >
-                    {badge.progressLabel}
+                    {badge.subtitleLabel}
                   </Text>
                 </View>
               )}
@@ -310,7 +353,7 @@ export const HabitBadgesPanel: React.FC<HabitBadgesPanelProps> = ({
         </Pressable>
       ) : null}
 
-      {/* Strip de detalle */}
+      {/* Strip de detalle / tooltip editorial */}
       {inspectedBadge ? (
         <View
           style={[
@@ -337,6 +380,7 @@ export const HabitBadgesPanel: React.FC<HabitBadgesPanelProps> = ({
               replayTick={tapBounceMap[inspectedBadge.id] ?? 0}
               showShimmer
               enableFloat
+              showShortTag
             />
           </Pressable>
           <View style={styles.detailTextCol}>
@@ -347,14 +391,22 @@ export const HabitBadgesPanel: React.FC<HabitBadgesPanelProps> = ({
               <Text
                 style={[
                   styles.detailTierTag,
-                  { color: theme.accentPrimaryLink },
+                  {
+                    color:
+                      inspectedBadge.tier === 'platinum' && !isDark
+                        ? theme.textSecondary
+                        : BADGE_TIER_META[inspectedBadge.tier].accentColor,
+                  },
                 ]}
               >
                 · {BADGE_TIER_META[inspectedBadge.tier].label}
               </Text>
             </View>
+            <Text style={[styles.detailCondition, { color: theme.textMuted }]}>
+              {inspectedBadge.conditionLabel}
+            </Text>
             <Text style={[styles.detailDesc, { color: theme.textSecondary }]}>
-              {inspectedBadge.description}
+              “{inspectedBadge.motivationalPhrase}”
             </Text>
           </View>
           {inspectedBadge.unlocked ? (
@@ -363,7 +415,8 @@ export const HabitBadgesPanel: React.FC<HabitBadgesPanelProps> = ({
               style={({ pressed }) => [
                 styles.detailBadge,
                 {
-                  backgroundColor: theme.accentPrimarySoft,
+                  backgroundColor:
+                    BADGE_TIER_META[inspectedBadge.tier].surfaceTint,
                   borderWidth: 1,
                   borderColor: BADGE_TIER_META[inspectedBadge.tier].borderColor,
                 },
@@ -373,7 +426,12 @@ export const HabitBadgesPanel: React.FC<HabitBadgesPanelProps> = ({
               <Text
                 style={[
                   styles.detailBadgeText,
-                  { color: theme.accentPrimaryLink },
+                  {
+                    color:
+                      inspectedBadge.tier === 'platinum' && !isDark
+                        ? theme.textPrimary
+                        : BADGE_TIER_META[inspectedBadge.tier].accentColor,
+                  },
                 ]}
               >
                 Ver animación
@@ -392,7 +450,7 @@ export const HabitBadgesPanel: React.FC<HabitBadgesPanelProps> = ({
                   { color: theme.textPrimary },
                 ]}
               >
-                {inspectedBadge.progressLabel}
+                {inspectedBadge.subtitleLabel}
               </Text>
             </View>
           )}
@@ -517,7 +575,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: radii.md,
     paddingHorizontal: spacing.md,
-    paddingVertical: 10,
+    paddingVertical: 11,
   },
   detailTextCol: {
     flex: 1,
@@ -530,20 +588,24 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   detailTitle: {
-    fontSize: 13,
+    fontSize: 13.5,
     fontWeight: '700',
   },
   detailTierTag: {
     fontSize: 11,
     fontWeight: '700',
   },
+  detailCondition: {
+    fontSize: 10.5,
+    fontWeight: '600',
+  },
   detailDesc: {
-    fontSize: 11,
+    fontSize: 11.5,
     lineHeight: 16,
   },
   detailBadge: {
     paddingHorizontal: 9,
-    paddingVertical: 4,
+    paddingVertical: 5,
     borderRadius: radii.pill,
   },
   detailBadgeText: {

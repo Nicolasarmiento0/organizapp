@@ -14,6 +14,12 @@ export const BADGE_3D_ASSETS: Record<HabitBadgeIconName, ImageSourcePropType> = 
   Crown: require('../../../assets/images/badges/crown.png'),
   Star: require('../../../assets/images/badges/star.png'),
   Calendar: require('../../../assets/images/badges/calendar.png'),
+  Diamond: require('../../../assets/images/badges/diamond.png'),
+  Rocket: require('../../../assets/images/badges/rocket.png'),
+  Laurel: require('../../../assets/images/badges/laurel.png'),
+  MindShield: require('../../../assets/images/badges/mind_shield.png'),
+  MasterMedal: require('../../../assets/images/badges/master_medal.png'),
+  EternalFlame: require('../../../assets/images/badges/eternal_flame.png'),
 };
 
 export function resolveBadgeAsset(

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -17,15 +17,19 @@ import { MacIconBadge } from '../../src/components/glass/MacIconBadge';
 import {
   BinaryHabitDayPickerModal,
   computeConsoleAnalytics,
+  computeDayCompletionSnapshot,
   computeHabitBadges,
   HabitBadgesPanel,
   HabitCard,
   HabitEditorSheet,
   HabitHeatmapConsole,
   HabitKpiGrid,
+  subscribeBadgeCelebrations,
   useHabitsManager,
   type UpsertHabitInput,
 } from '../../src/features/habits';
+import { MicroSparksBurst } from '../../src/features/habits/animations/MicroSparksBurst';
+import { StreakOdometer } from '../../src/features/habits/animations/StreakOdometer';
 import { authClient, resolveActiveUserId } from '../../src/services/authClient';
 
 type RoutineFilter = 'all' | Exclude<HabitTimeOfDay, 'any'>;
@@ -66,6 +70,15 @@ export default function HabitsScreen() {
   const [editorVisible, setEditorVisible] = useState(false);
   const [editingHabit, setEditingHabit] = useState<HabitRecord | null>(null);
   const [dayPickerHabitId, setDayPickerHabitId] = useState<string | null>(null);
+  const [dayPerfectTick, setDayPerfectTick] = useState(0);
+
+  useEffect(() => {
+    return subscribeBadgeCelebrations((event) => {
+      if (event.kind === 'day_perfect') {
+        setDayPerfectTick((t) => t + 1);
+      }
+    });
+  }, []);
 
   const dayPickerHabit = useMemo(
     () => habits.find((h) => h.id === dayPickerHabitId) ?? null,
@@ -79,6 +92,11 @@ export default function HabitsScreen() {
 
   const badgesSummary = useMemo(
     () => computeHabitBadges(rawHabits, allLogs, todayKey),
+    [rawHabits, allLogs, todayKey]
+  );
+
+  const todayCompletionSnap = useMemo(
+    () => computeDayCompletionSnapshot(rawHabits, allLogs, todayKey),
     [rawHabits, allLogs, todayKey]
   );
 
@@ -128,13 +146,29 @@ export default function HabitsScreen() {
       <LiquidGlassCard style={styles.checklistPanel} contentStyle={styles.checklistContent}>
         {/* Header del Checklist */}
         <View style={styles.checklistHeader}>
-          <View>
-            <Text style={[styles.panelTitle, { color: theme.textPrimary }]}>
-              Checklist Diario
-            </Text>
+          <View style={styles.checklistTitleCol}>
+            <View style={styles.checklistTitleRow}>
+              <Text style={[styles.panelTitle, { color: theme.textPrimary }]}>
+                Checklist Diario
+              </Text>
+              <View style={styles.odometerAnchor}>
+                <MicroSparksBurst triggerTick={dayPerfectTick} radius={34} />
+                <StreakOdometer
+                  value={todayCompletionSnap.perfectDayStreak}
+                  ignitionTick={dayPerfectTick}
+                  isDayComplete={todayCompletionSnap.isDayComplete}
+                  compact
+                />
+              </View>
+            </View>
             <Text style={[styles.panelSub, { color: theme.textSecondary }]}>
               {activeDateKey === todayKey ? 'Hoy' : 'Ayer'} · {activeStats.done}/
               {activeStats.total} completados
+              {activeDateKey === todayKey &&
+              activeStats.total > 0 &&
+              activeStats.done >= activeStats.total
+                ? ' · ¡100% Día perfecto!'
+                : ''}
             </Text>
           </View>
 
@@ -251,7 +285,8 @@ export default function HabitsScreen() {
                 key={habit.id}
                 habit={habit}
                 availableShields={shieldStats.available}
-                onToggleBinary={(id) => setDayPickerHabitId(id)}
+                onToggleBinary={(id) => toggleBinaryHabit(id)}
+                onOpenDayPicker={(id) => setDayPickerHabitId(id)}
                 onAdjustQuant={adjustQuantitativeHabit}
                 onToggleShield={toggleRestShield}
                 onEdit={handleOpenEdit}
@@ -482,6 +517,21 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing.sm,
+  },
+  checklistTitleCol: {
+    flex: 1,
+    gap: 2,
+  },
+  checklistTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  odometerAnchor: {
+    position: 'relative',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   panelTitle: {
     fontSize: 17,

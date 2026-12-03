@@ -25,7 +25,7 @@ import { BADGE_TIER_META, type HabitBadgeProgress } from './badgesEngine';
 import {
   fireWebConfetti,
   subscribeBadgeCelebrations,
-  triggerStreakHaptic,
+  triggerHabitHaptic,
   type BadgeCelebrationEvent,
 } from './badgeCelebration';
 
@@ -148,7 +148,7 @@ const NativeConfettiOverlay: React.FC<{
 };
 
 export const BadgeCelebrationHost: React.FC = () => {
-  const { theme } = useTheme();
+  const { theme, isDark } = useTheme();
   const [queue, setQueue] = useState<QueuedUnlockItem[]>([]);
   const [nativeBurst, setNativeBurst] = useState<BadgeCelebrationEvent | null>(
     null
@@ -168,9 +168,10 @@ export const BadgeCelebrationHost: React.FC = () => {
     };
 
     const unsubscribe = subscribeBadgeCelebrations((event) => {
-      triggerNativeOverlay(event);
-
+      // Nivel 3 exclusivo: confeti nativo y modal solo al desbloquear insignia
       if (event.kind === 'unlock' && event.newlyUnlocked.length > 0) {
+        triggerNativeOverlay(event);
+
         setQueue((prev) => {
           if (event.isReplay) {
             const items: QueuedUnlockItem[] = event.newlyUnlocked.map(
@@ -219,7 +220,7 @@ export const BadgeCelebrationHost: React.FC = () => {
     if (!activeBadge) return;
     const colors = BADGE_TIER_META[activeBadge.tier].confettiColors;
     setModalReplayTick((prev) => prev + 1);
-    triggerStreakHaptic('unlock');
+    triggerHabitHaptic('unlock');
     void fireWebConfetti('unlock', colors);
     if (Platform.OS !== 'web') {
       setNativeBurst({
@@ -232,6 +233,13 @@ export const BadgeCelebrationHost: React.FC = () => {
     }
   }, [activeBadge]);
 
+  const activeTierMeta = activeBadge ? BADGE_TIER_META[activeBadge.tier] : null;
+  const tierAccentText = activeTierMeta
+    ? activeBadge?.tier === 'platinum' && !isDark
+      ? theme.textPrimary
+      : activeTierMeta.accentColor
+    : theme.accentPrimaryLink;
+
   return (
     <>
       <NativeConfettiOverlay burst={nativeBurst} />
@@ -242,7 +250,7 @@ export const BadgeCelebrationHost: React.FC = () => {
         animationType="fade"
         onRequestClose={handleDismiss}
       >
-        {activeItem && activeBadge ? (
+        {activeItem && activeBadge && activeTierMeta ? (
           <Pressable style={styles.backdrop} onPress={handleDismiss}>
             <Pressable
               style={styles.sheetWrap}
@@ -267,28 +275,19 @@ export const BadgeCelebrationHost: React.FC = () => {
                   style={[
                     styles.eyebrowPill,
                     {
-                      backgroundColor:
-                        BADGE_TIER_META[activeBadge.tier].surfaceTint,
-                      borderColor:
-                        BADGE_TIER_META[activeBadge.tier].borderColor,
+                      backgroundColor: activeTierMeta.surfaceTint,
+                      borderColor: activeTierMeta.borderColor,
                     },
                   ]}
                 >
-                  <Sparkles
-                    size={12}
-                    color={theme.accentPrimaryLink}
-                    strokeWidth={2}
-                  />
+                  <Sparkles size={12} color={tierAccentText} strokeWidth={2} />
                   <Text
-                    style={[
-                      styles.eyebrowText,
-                      { color: theme.accentPrimaryLink },
-                    ]}
+                    style={[styles.eyebrowText, { color: tierAccentText }]}
                   >
                     {activeItem.isReplay
                       ? 'INSIGNIA LOGRADA'
                       : 'INSIGNIA DESBLOQUEADA'}{' '}
-                    · {BADGE_TIER_META[activeBadge.tier].label.toUpperCase()}
+                    · {activeTierMeta.label.toUpperCase()}
                   </Text>
                 </View>
 
@@ -300,21 +299,42 @@ export const BadgeCelebrationHost: React.FC = () => {
                   <AnimatedBadgeMedallion
                     key={`${activeBadge.id}-${modalReplayTick}`}
                     badge={activeBadge}
-                    size={96}
+                    size={104}
                     celebrate
                     replayTick={modalReplayTick}
                     enableFloat
                     showShimmer
+                    showShortTag
                   />
                 </Pressable>
 
                 <Text style={[styles.badgeTitle, { color: theme.textPrimary }]}>
                   {activeBadge.title}
                 </Text>
+
+                <View
+                  style={[
+                    styles.conditionPill,
+                    {
+                      backgroundColor: theme.pillBg,
+                      borderColor: theme.glassBorder,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.conditionText,
+                      { color: theme.textSecondary },
+                    ]}
+                  >
+                    {activeBadge.conditionLabel}
+                  </Text>
+                </View>
+
                 <Text
                   style={[styles.badgeDesc, { color: theme.textSecondary }]}
                 >
-                  {activeBadge.description}
+                  “{activeBadge.motivationalPhrase}”
                 </Text>
 
                 <View style={styles.actionsStack}>
@@ -425,13 +445,23 @@ const styles = StyleSheet.create({
     marginVertical: spacing.sm,
   },
   badgeTitle: {
-    fontSize: 21,
+    fontSize: 22,
     textAlign: 'center',
     ...typography.cardTitle,
   },
+  conditionPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: radii.pill,
+    borderWidth: 1,
+  },
+  conditionText: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
   badgeDesc: {
-    fontSize: 13,
-    lineHeight: 19,
+    fontSize: 13.5,
+    lineHeight: 20,
     textAlign: 'center',
     maxWidth: 300,
     marginBottom: spacing.xs,
