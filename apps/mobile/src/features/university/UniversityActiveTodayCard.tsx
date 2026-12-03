@@ -158,9 +158,7 @@ export const UniversityActiveTodayCard: React.FC<
                       {
                         color: isLastDay
                           ? theme.danger
-                          : isDark
-                            ? '#60A5FA'
-                            : '#2563EB',
+                          : theme.accentPrimaryLink,
                       },
                     ]}
                   >

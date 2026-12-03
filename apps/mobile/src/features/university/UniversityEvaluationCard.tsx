@@ -37,14 +37,10 @@ export const UniversityEvaluationCard: React.FC<
   const isCompleted = evaluation.status === 'completed';
 
   const dateColor =
-    temporal.dateTone === 'red'
-      ? isDark
-        ? '#FA6B6B'
-        : '#D9534F'
-      : temporal.dateTone === 'blue'
-        ? isDark
-          ? '#60A5FA'
-          : '#2B7CD3'
+    temporal.dateTone === 'danger'
+      ? theme.danger
+      : temporal.dateTone === 'coral'
+        ? theme.accentPrimaryLink
         : theme.textMuted;
 
   return (
@@ -56,9 +52,7 @@ export const UniversityEvaluationCard: React.FC<
           backgroundColor: theme.card,
           borderColor:
             temporal.kind === 'active_today' && !isCompleted
-              ? isDark
-                ? 'rgba(96, 165, 250, 0.35)'
-                : 'rgba(43, 124, 211, 0.28)'
+              ? theme.accentPrimaryBorder
               : theme.glassBorder,
         },
         !isDark && shadows.subtle,
@@ -170,9 +164,7 @@ export const UniversityEvaluationCard: React.FC<
                   temporal.kind === 'overdue' || temporal.isLastDay
                     ? theme.danger
                     : temporal.kind === 'active_today'
-                      ? isDark
-                        ? '#60A5FA'
-                        : '#2563EB'
+                      ? theme.accentPrimaryLink
                       : theme.textMuted,
               },
             ]}

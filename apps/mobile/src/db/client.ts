@@ -674,228 +674,106 @@ export const localStore: LocalDatabaseEngine = {
   },
 
   applySyncBatchResponse(sent: SyncChangeset, response: SyncBatchResponse): void {
-    for (const item of sent.tasks) {
-      const current = memoryState.tasks[item.id];
-      if (current && current.updatedAt === item.updatedAt) {
-        current.isDirty = false;
-      }
-    }
-    for (const item of sent.habits) {
-      const current = memoryState.habits[item.id];
-      if (current && current.updatedAt === item.updatedAt) {
-        current.isDirty = false;
-      }
-    }
-    for (const item of sent.habitLogs) {
-      const current = memoryState.habitLogs[item.id];
-      if (current && current.updatedAt === item.updatedAt) {
-        current.isDirty = false;
-      }
-    }
-    for (const item of sent.habitRewards) {
-      const current = memoryState.habitRewards[item.id];
-      if (current && current.updatedAt === item.updatedAt) {
-        current.isDirty = false;
-      }
-    }
-    for (const item of sent.workBlocks) {
-      const current = memoryState.workBlocks[item.id];
-      if (current && current.updatedAt === item.updatedAt) {
-        current.isDirty = false;
-      }
-    }
-    for (const item of sent.shiftTemplates) {
-      const current = memoryState.shiftTemplates[item.id];
-      if (current && current.updatedAt === item.updatedAt) {
-        current.isDirty = false;
-      }
-    }
-    for (const item of sent.notePages) {
-      const current = memoryState.notePages[item.id];
-      if (current && current.updatedAt === item.updatedAt) {
-        current.isDirty = false;
-      }
-    }
-    for (const item of sent.universityCourses ?? []) {
-      const current = memoryState.universityCourses[item.id];
-      if (current && current.updatedAt === item.updatedAt) {
-        current.isDirty = false;
-      }
-    }
-    for (const item of sent.universityEvaluations ?? []) {
-      const current = memoryState.universityEvaluations[item.id];
-      if (current && current.updatedAt === item.updatedAt) {
-        current.isDirty = false;
-      }
-    }
+    let didChange = false;
 
-    for (const remoteTask of response.changes.tasks ?? []) {
-      const localRow = memoryState.tasks[remoteTask.id];
-      if (!localRow) {
-        memoryState.tasks[remoteTask.id] = normalizeTaskRecord({
-          ...remoteTask,
-          isDirty: false,
-        });
-      } else if (localRow.isDirty) {
-        localRow.updatedAt = Math.max(localRow.updatedAt, remoteTask.updatedAt + 1);
-      } else if (remoteTask.updatedAt >= localRow.updatedAt) {
-        memoryState.tasks[remoteTask.id] = normalizeTaskRecord({
-          ...remoteTask,
-          isDirty: false,
-        });
+    const markSentClean = <T extends { id: string; updatedAt: number; isDirty: boolean }>(
+      sentItems: T[] | undefined,
+      collection: Record<string, T>
+    ) => {
+      for (const item of sentItems ?? []) {
+        const current = collection[item.id];
+        if (current && current.updatedAt === item.updatedAt && current.isDirty) {
+          current.isDirty = false;
+          didChange = true;
+        }
       }
-    }
+    };
 
-    for (const remoteHabit of response.changes.habits ?? []) {
-      const localRow = memoryState.habits[remoteHabit.id];
-      if (!localRow) {
-        memoryState.habits[remoteHabit.id] = normalizeHabitRecord({
-          ...remoteHabit,
-          isDirty: false,
-        });
-      } else if (localRow.isDirty) {
-        localRow.updatedAt = Math.max(localRow.updatedAt, remoteHabit.updatedAt + 1);
-      } else if (remoteHabit.updatedAt >= localRow.updatedAt) {
-        memoryState.habits[remoteHabit.id] = normalizeHabitRecord({
-          ...remoteHabit,
-          isDirty: false,
-        });
-      }
-    }
-
-    for (const remoteLog of response.changes.habitLogs ?? []) {
-      const localRow = memoryState.habitLogs[remoteLog.id];
-      if (!localRow) {
-        memoryState.habitLogs[remoteLog.id] = normalizeHabitLogRecord({
-          ...remoteLog,
-          isDirty: false,
-        });
-      } else if (localRow.isDirty) {
-        localRow.updatedAt = Math.max(localRow.updatedAt, remoteLog.updatedAt + 1);
-      } else if (remoteLog.updatedAt >= localRow.updatedAt) {
-        memoryState.habitLogs[remoteLog.id] = normalizeHabitLogRecord({
-          ...remoteLog,
-          isDirty: false,
-        });
-      }
-    }
-
-    for (const remoteReward of response.changes.habitRewards ?? []) {
-      const localRow = memoryState.habitRewards[remoteReward.id];
-      if (!localRow) {
-        memoryState.habitRewards[remoteReward.id] = {
-          ...remoteReward,
-          isDirty: false,
-        };
-      } else if (localRow.isDirty) {
-        localRow.updatedAt = Math.max(localRow.updatedAt, remoteReward.updatedAt + 1);
-      } else if (remoteReward.updatedAt >= localRow.updatedAt) {
-        memoryState.habitRewards[remoteReward.id] = {
-          ...remoteReward,
-          isDirty: false,
-        };
-      }
-    }
-
-    for (const remoteBlock of response.changes.workBlocks ?? []) {
-      const localRow = memoryState.workBlocks[remoteBlock.id];
-      if (!localRow) {
-        memoryState.workBlocks[remoteBlock.id] = normalizeWorkBlockRecord({
-          ...remoteBlock,
-          isDirty: false,
-        });
-      } else if (localRow.isDirty) {
-        localRow.updatedAt = Math.max(localRow.updatedAt, remoteBlock.updatedAt + 1);
-      } else if (remoteBlock.updatedAt >= localRow.updatedAt) {
-        memoryState.workBlocks[remoteBlock.id] = normalizeWorkBlockRecord({
-          ...remoteBlock,
-          isDirty: false,
-        });
-      }
-    }
-
-    for (const remoteTpl of response.changes.shiftTemplates ?? []) {
-      const localRow = memoryState.shiftTemplates[remoteTpl.id];
-      if (!localRow) {
-        memoryState.shiftTemplates[remoteTpl.id] = normalizeShiftTemplateRecord({
-          ...remoteTpl,
-          isDirty: false,
-        });
-      } else if (localRow.isDirty) {
-        localRow.updatedAt = Math.max(localRow.updatedAt, remoteTpl.updatedAt + 1);
-      } else if (remoteTpl.updatedAt >= localRow.updatedAt) {
-        memoryState.shiftTemplates[remoteTpl.id] = normalizeShiftTemplateRecord({
-          ...remoteTpl,
-          isDirty: false,
-        });
-      }
-    }
-
-    for (const remoteNote of response.changes.notePages ?? []) {
-      const localRow = memoryState.notePages[remoteNote.id];
-      if (!localRow) {
-        memoryState.notePages[remoteNote.id] = normalizeNotePageRecord({
-          ...remoteNote,
-          isDirty: false,
-        });
-      } else if (localRow.isDirty) {
-        localRow.updatedAt = Math.max(localRow.updatedAt, remoteNote.updatedAt + 1);
-      } else if (remoteNote.updatedAt >= localRow.updatedAt) {
-        memoryState.notePages[remoteNote.id] = normalizeNotePageRecord({
-          ...remoteNote,
-          isDirty: false,
-        });
-      }
-    }
-
-    for (const remoteCourse of response.changes.universityCourses ?? []) {
-      const localRow = memoryState.universityCourses[remoteCourse.id];
-      if (!localRow) {
-        memoryState.universityCourses[remoteCourse.id] =
-          normalizeUniversityCourseRecord({
-            ...remoteCourse,
+    const mergeRemote = <T extends { id: string; updatedAt: number; isDirty: boolean }>(
+      remoteItems: T[] | undefined,
+      collection: Record<string, T>,
+      normalize: (row: T) => T
+    ) => {
+      for (const remoteItem of remoteItems ?? []) {
+        const localRow = collection[remoteItem.id];
+        if (!localRow) {
+          collection[remoteItem.id] = normalize({
+            ...remoteItem,
             isDirty: false,
           });
-      } else if (localRow.isDirty) {
-        localRow.updatedAt = Math.max(
-          localRow.updatedAt,
-          remoteCourse.updatedAt + 1
-        );
-      } else if (remoteCourse.updatedAt >= localRow.updatedAt) {
-        memoryState.universityCourses[remoteCourse.id] =
-          normalizeUniversityCourseRecord({
-            ...remoteCourse,
+          didChange = true;
+        } else if (localRow.isDirty) {
+          const bumped = Math.max(localRow.updatedAt, remoteItem.updatedAt + 1);
+          if (bumped !== localRow.updatedAt) {
+            localRow.updatedAt = bumped;
+            didChange = true;
+          }
+        } else if (remoteItem.updatedAt >= localRow.updatedAt) {
+          const nextRow = normalize({
+            ...remoteItem,
             isDirty: false,
           });
+          if (
+            remoteItem.updatedAt > localRow.updatedAt ||
+            JSON.stringify(nextRow) !== JSON.stringify(localRow)
+          ) {
+            collection[remoteItem.id] = nextRow;
+            didChange = true;
+          }
+        }
       }
-    }
+    };
 
-    for (const remoteEval of response.changes.universityEvaluations ?? []) {
-      const localRow = memoryState.universityEvaluations[remoteEval.id];
-      if (!localRow) {
-        memoryState.universityEvaluations[remoteEval.id] =
-          normalizeUniversityEvaluationRecord({
-            ...remoteEval,
-            isDirty: false,
-          });
-      } else if (localRow.isDirty) {
-        localRow.updatedAt = Math.max(
-          localRow.updatedAt,
-          remoteEval.updatedAt + 1
-        );
-      } else if (remoteEval.updatedAt >= localRow.updatedAt) {
-        memoryState.universityEvaluations[remoteEval.id] =
-          normalizeUniversityEvaluationRecord({
-            ...remoteEval,
-            isDirty: false,
-          });
-      }
-    }
+    markSentClean(sent.tasks, memoryState.tasks);
+    markSentClean(sent.habits, memoryState.habits);
+    markSentClean(sent.habitLogs, memoryState.habitLogs);
+    markSentClean(sent.habitRewards, memoryState.habitRewards);
+    markSentClean(sent.workBlocks, memoryState.workBlocks);
+    markSentClean(sent.shiftTemplates, memoryState.shiftTemplates);
+    markSentClean(sent.notePages, memoryState.notePages);
+    markSentClean(sent.universityCourses, memoryState.universityCourses);
+    markSentClean(sent.universityEvaluations, memoryState.universityEvaluations);
+
+    mergeRemote(response.changes.tasks, memoryState.tasks, normalizeTaskRecord);
+    mergeRemote(response.changes.habits, memoryState.habits, normalizeHabitRecord);
+    mergeRemote(
+      response.changes.habitLogs,
+      memoryState.habitLogs,
+      normalizeHabitLogRecord
+    );
+    mergeRemote(response.changes.habitRewards, memoryState.habitRewards, (r) => r);
+    mergeRemote(
+      response.changes.workBlocks,
+      memoryState.workBlocks,
+      normalizeWorkBlockRecord
+    );
+    mergeRemote(
+      response.changes.shiftTemplates,
+      memoryState.shiftTemplates,
+      normalizeShiftTemplateRecord
+    );
+    mergeRemote(
+      response.changes.notePages,
+      memoryState.notePages,
+      normalizeNotePageRecord
+    );
+    mergeRemote(
+      response.changes.universityCourses,
+      memoryState.universityCourses,
+      normalizeUniversityCourseRecord
+    );
+    mergeRemote(
+      response.changes.universityEvaluations,
+      memoryState.universityEvaluations,
+      normalizeUniversityEvaluationRecord
+    );
 
     memoryState.lastSyncedAt = Math.max(
       memoryState.lastSyncedAt,
       response.serverTimestamp
     );
-    notifyDatabaseChanged();
+    if (didChange) {
+      notifyDatabaseChanged();
+    }
   },
 };

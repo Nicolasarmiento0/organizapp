@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Modal,
@@ -73,9 +73,17 @@ export const UniversityCourseModal: React.FC<UniversityCourseModalProps> = ({
   const [color, setColor] = useState<UniversityCourseColor>('sand');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const initSessionKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!visible) return;
+    if (!visible) {
+      initSessionKeyRef.current = null;
+      return;
+    }
+    const sessionKey = course ? `edit:${course.id}` : 'new';
+    if (initSessionKeyRef.current === sessionKey) return;
+    initSessionKeyRef.current = sessionKey;
+
     setErrorMsg(null);
     setConfirmDelete(false);
     if (course) {

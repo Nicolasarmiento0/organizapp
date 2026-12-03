@@ -254,6 +254,62 @@ const MONTHS_SHORT_ES = [
   'dic',
 ] as const;
 
+export const MONTHS_TITLE_ES = [
+  'Enero',
+  'Febrero',
+  'Marzo',
+  'Abril',
+  'Mayo',
+  'Junio',
+  'Julio',
+  'Agosto',
+  'Septiembre',
+  'Octubre',
+  'Noviembre',
+  'Diciembre',
+] as const;
+
+export const WEEKDAYS_SHORT_ES = [
+  'Lun',
+  'Mar',
+  'Mié',
+  'Jue',
+  'Vie',
+  'Sáb',
+  'Dom',
+] as const;
+
+export interface UniversityCalendarDayCell {
+  dateKey: string;
+  dayNumber: number;
+  inCurrentMonth: boolean;
+}
+
+export function buildCalendarMonthGrid(
+  year: number,
+  monthIndex: number
+): UniversityCalendarDayCell[] {
+  const firstDay = new Date(year, monthIndex, 1);
+  const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
+  const startOffset = (firstDay.getDay() + 6) % 7;
+  const totalCells = Math.ceil((startOffset + daysInMonth) / 7) * 7;
+
+  const cells: UniversityCalendarDayCell[] = [];
+  for (let i = 0; i < totalCells; i += 1) {
+    const dayOffset = i - startOffset + 1;
+    const dt = new Date(year, monthIndex, dayOffset);
+    const y = dt.getFullYear();
+    const m = String(dt.getMonth() + 1).padStart(2, '0');
+    const d = String(dt.getDate()).padStart(2, '0');
+    cells.push({
+      dateKey: `${y}-${m}-${d}`,
+      dayNumber: dt.getDate(),
+      inCurrentMonth: dt.getMonth() === monthIndex && dt.getFullYear() === year,
+    });
+  }
+  return cells;
+}
+
 export function isValidDateKey(value: string): boolean {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
   if (!m) return false;
@@ -262,6 +318,15 @@ export function isValidDateKey(value: string): boolean {
   const d = Number(m[3]);
   const dt = new Date(y, mo - 1, d);
   return dt.getFullYear() === y && dt.getMonth() === mo - 1 && dt.getDate() === d;
+}
+
+export function normalizeTimeHHmm(value: string): string | null {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(value.trim());
+  if (!m) return null;
+  const hh = Number(m[1]);
+  const mm = Number(m[2]);
+  if (hh < 0 || hh > 23 || mm < 0 || mm > 59) return null;
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
 }
 
 export function isValidTimeHHmm(value: string): boolean {
@@ -298,6 +363,14 @@ export function formatShortDateEs(dateKey: string): string {
   return `${day} ${MONTHS_SHORT_ES[monthIdx]}`;
 }
 
+export function formatMediumDateEs(dateKey: string): string {
+  if (!isValidDateKey(dateKey)) return dateKey;
+  const [yStr, mStr, dStr] = dateKey.split('-');
+  const day = Number(dStr) || 1;
+  const monthIdx = Math.max(0, Math.min(11, Number(mStr) - 1));
+  return `${day} ${MONTHS_SHORT_ES[monthIdx]} ${yStr}`;
+}
+
 export function formatEvaluationRangeNotion(
   startDate: string,
   endDate: string,
@@ -330,11 +403,12 @@ export interface EvaluationTemporalInfo {
   isLastDay: boolean;
   badgeLabel: string;
   /**
-   * Color del texto de fecha estilo Notion:
-   * - Azul si está vigente o próxima (pendiente / en proceso)
-   * - Rojo/coral si venció o si es último día urgente
+   * Color del texto de fecha respetando la paleta Titanium + Rojo Coral (#FA6B6B):
+   * - `coral`: vigente hoy o próxima (pendiente / en proceso)
+   * - `danger`: vencida o último día urgente
+   * - `muted`: completada
    */
-  dateTone: 'blue' | 'red' | 'muted';
+  dateTone: 'coral' | 'danger' | 'muted';
 }
 
 export function getEvaluationTemporalInfo(
@@ -352,7 +426,7 @@ export function getEvaluationTemporalInfo(
       daysUntilStart,
       isLastDay: false,
       badgeLabel: 'Realizada',
-      dateTone: effectiveEnd < todayKey ? 'red' : 'muted',
+      dateTone: 'muted',
     };
   }
 
@@ -369,7 +443,7 @@ export function getEvaluationTemporalInfo(
       daysUntilStart: 0,
       isLastDay,
       badgeLabel,
-      dateTone: isLastDay ? 'red' : 'blue',
+      dateTone: isLastDay ? 'danger' : 'coral',
     };
   }
 
@@ -382,7 +456,7 @@ export function getEvaluationTemporalInfo(
       daysUntilStart,
       isLastDay: false,
       badgeLabel,
-      dateTone: 'blue',
+      dateTone: 'coral',
     };
   }
 
@@ -394,7 +468,7 @@ export function getEvaluationTemporalInfo(
     isLastDay: false,
     badgeLabel:
       overdueDays === 1 ? 'Venció ayer' : `Venció hace ${overdueDays}d`,
-    dateTone: 'red',
+    dateTone: 'danger',
   };
 }
 

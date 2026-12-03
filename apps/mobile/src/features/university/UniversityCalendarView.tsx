@@ -607,12 +607,10 @@ export const UniversityCalendarView: React.FC<UniversityCalendarViewProps> = ({
                           styles.detailDateText,
                           {
                             color:
-                              temporal.dateTone === 'red'
+                              temporal.dateTone === 'danger'
                                 ? theme.danger
-                                : temporal.dateTone === 'blue'
-                                  ? isDark
-                                    ? '#60A5FA'
-                                    : '#2563EB'
+                                : temporal.dateTone === 'coral'
+                                  ? theme.accentPrimaryLink
                                   : theme.textMuted,
                           },
                         ]}

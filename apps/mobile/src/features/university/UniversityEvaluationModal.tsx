@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -11,6 +12,7 @@ import {
   TextInput,
   useWindowDimensions,
   View,
+  type ViewStyle,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type {
@@ -21,23 +23,36 @@ import type {
 import {
   Bell,
   Calendar,
+  ChevronLeft,
+  ChevronRight,
   Trash2,
   X,
 } from '../../components/icons';
 import { LiquidGlassCard } from '../../components/glass/LiquidGlassCard';
 import { MacIconBadge } from '../../components/glass/MacIconBadge';
-import { iconMetrics, radii, shadows, spacing, typography } from '../../theme/tokens';
+import {
+  iconMetrics,
+  radii,
+  shadows,
+  spacing,
+  typography,
+} from '../../theme/tokens';
 import { useTheme } from '../../theme/ThemeContext';
 import { getTodayDateKey } from '../../db/client';
 import {
+  MONTHS_TITLE_ES,
+  UNIVERSITY_STATUS_ORDER,
+  WEEKDAYS_SHORT_ES,
   addDaysKey,
+  buildCalendarMonthGrid,
+  diffDateKeys,
   formatEvaluationRangeNotion,
+  formatMediumDateEs,
   formatShortDateEs,
   isValidDateKey,
-  isValidTimeHHmm,
+  normalizeTimeHHmm,
   resolveCoursePalette,
   resolveStatusVisuals,
-  UNIVERSITY_STATUS_ORDER,
 } from './universityUtils';
 
 export interface UniversityEvaluationSavePayload {
@@ -63,6 +78,8 @@ export interface UniversityEvaluationModalProps {
   onDelete?: (evaluationId: string) => void;
 }
 
+type DatePickerTarget = 'start' | 'end' | null;
+
 const TITLE_QUICK_CHIPS = [
   'Ejercicio 1',
   'Cátedra 1',
@@ -81,6 +98,27 @@ const DURATION_PRESETS: Array<{ label: string; deltaDays: number }> = [
   { label: '+14 días', deltaDays: 14 },
 ];
 
+function parseDateKeyYearMonth(dateKey: string): {
+  year: number;
+  month: number;
+} {
+  if (isValidDateKey(dateKey)) {
+    const [yStr, mStr] = dateKey.split('-');
+    return {
+      year: Number(yStr) || new Date().getFullYear(),
+      month: Math.max(0, Math.min(11, (Number(mStr) || 1) - 1)),
+    };
+  }
+  const now = new Date();
+  return { year: now.getFullYear(), month: now.getMonth() };
+}
+
+function webInteractiveStyle(): ViewStyle | undefined {
+  return Platform.OS === 'web'
+    ? ({ cursor: 'pointer', userSelect: 'none' } as unknown as ViewStyle)
+    : undefined;
+}
+
 export const UniversityEvaluationModal: React.FC<
   UniversityEvaluationModalProps
 > = ({
@@ -97,7 +135,9 @@ export const UniversityEvaluationModal: React.FC<
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const isEditing = Boolean(evaluation);
-  const isNarrowScreen = windowWidth < 360;
+  const isVeryNarrow = windowWidth < 330;
+  const isCompactWeb = Platform.OS === 'web' && windowWidth < 768;
+  const todayKey = getTodayDateKey();
 
   const topBackdropPad = Math.max(insets.top + 8, spacing.md);
   const bottomBackdropPad = Math.max(
@@ -126,25 +166,76 @@ export const UniversityEvaluationModal: React.FC<
   const [notes, setNotes] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [titleFocused, setTitleFocused] = useState(false);
+
+  // Selector de fechas inline fluido (sin popups nativos del navegador que disparan focus/sync)
+  const [activeDateTarget, setActiveDateTarget] =
+    useState<DatePickerTarget>(null);
+  const initialYM = parseDateKeyYearMonth(todayKey);
+  const [pickerYear, setPickerYear] = useState(initialYM.year);
+  const [pickerMonth, setPickerMonth] = useState(initialYM.month);
+
+  // Evita reinicializar el borrador cuando ocurren sincronizaciones en segundo plano
+  // o cambia la referencia del arreglo `courses` mientras el modal está abierto.
+  const initSessionKeyRef = useRef<string | null>(null);
+  const coursesRef = useRef(courses);
+  coursesRef.current = courses;
+  const scrollViewRef = useRef<ScrollView | null>(null);
+  const dateSectionYRef = useRef(0);
+  const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    if (!visible) return;
+    return () => {
+      if (scrollTimerRef.current) {
+        clearTimeout(scrollTimerRef.current);
+        scrollTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!visible) {
+      initSessionKeyRef.current = null;
+      setActiveDateTarget(null);
+      setTitleFocused(false);
+      return;
+    }
+
+    const sessionKey = evaluation
+      ? `edit:${evaluation.id}`
+      : `new:${defaultCourseId ?? ''}:${defaultDateKey ?? ''}`;
+    if (initSessionKeyRef.current === sessionKey) {
+      return;
+    }
+    initSessionKeyRef.current = sessionKey;
+
     setErrorMsg(null);
     setConfirmDelete(false);
+    setActiveDateTarget(null);
 
     if (evaluation) {
+      const nextStart = evaluation.startDate;
+      const nextEnd =
+        evaluation.endDate >= nextStart ? evaluation.endDate : nextStart;
       setCourseId(evaluation.courseId);
       setTitle(evaluation.title);
       setStatus(evaluation.status);
-      setStartDate(evaluation.startDate);
-      setEndDate(evaluation.endDate);
+      setStartDate(nextStart);
+      setEndDate(nextEnd);
       setReminderEnabled(Boolean(evaluation.reminderEnabled));
       setReminderTime(evaluation.reminderTime || '09:00');
       setNotifyLastDayEvening(Boolean(evaluation.notifyLastDayEvening));
       setNotes(evaluation.notes ?? '');
+
+      const ym = parseDateKeyYearMonth(nextStart);
+      setPickerYear(ym.year);
+      setPickerMonth(ym.month);
     } else {
-      const baseDate = defaultDateKey || getTodayDateKey();
-      setCourseId(defaultCourseId || courses[0]?.id || '');
+      const baseDate =
+        defaultDateKey && isValidDateKey(defaultDateKey)
+          ? defaultDateKey
+          : getTodayDateKey();
+      setCourseId(defaultCourseId || coursesRef.current[0]?.id || '');
       setTitle('');
       setStatus('pending');
       setStartDate(baseDate);
@@ -153,21 +244,115 @@ export const UniversityEvaluationModal: React.FC<
       setReminderTime('09:00');
       setNotifyLastDayEvening(true);
       setNotes('');
-    }
-  }, [visible, evaluation, defaultCourseId, defaultDateKey, courses]);
 
-  const handleStartDateChange = (nextStart: string) => {
-    setStartDate(nextStart);
+      const ym = parseDateKeyYearMonth(baseDate);
+      setPickerYear(ym.year);
+      setPickerMonth(ym.month);
+    }
+  }, [visible, evaluation, defaultCourseId, defaultDateKey]);
+
+  // Fallback seguro: si el catálogo de ramos llega después de abrir el modal
+  // sin ramo seleccionado, asigna solo `courseId` sin tocar ningún otro campo.
+  useEffect(() => {
+    if (!visible || courseId || courses.length === 0) return;
+    setCourseId(defaultCourseId || courses[0]?.id || '');
+  }, [visible, courseId, defaultCourseId, courses]);
+
+  const syncPickerMonthToDate = (dateKey: string) => {
+    const ym = parseDateKeyYearMonth(dateKey);
+    setPickerYear(ym.year);
+    setPickerMonth(ym.month);
+  };
+
+  const handleToggleDatePicker = (target: 'start' | 'end') => {
+    Keyboard.dismiss();
     if (errorMsg) setErrorMsg(null);
-    if (isValidDateKey(nextStart) && (!endDate || endDate < nextStart)) {
-      setEndDate(nextStart);
+
+    if (activeDateTarget === target) {
+      setActiveDateTarget(null);
+      return;
+    }
+
+    const anchorKey = target === 'start' ? startDate : endDate || startDate;
+    syncPickerMonthToDate(anchorKey || todayKey);
+    setActiveDateTarget(target);
+
+    // Desliza suavemente la sección de fechas para dejar visible el calendario inline
+    if (scrollTimerRef.current) {
+      clearTimeout(scrollTimerRef.current);
+    }
+    scrollTimerRef.current = setTimeout(() => {
+      scrollTimerRef.current = null;
+      if (dateSectionYRef.current > 0) {
+        scrollViewRef.current?.scrollTo({
+          y: Math.max(0, dateSectionYRef.current - 12),
+          animated: true,
+        });
+      }
+    }, 50);
+  };
+
+  const handlePickCalendarDay = (pickedKey: string) => {
+    if (errorMsg) setErrorMsg(null);
+    syncPickerMonthToDate(pickedKey);
+
+    if (activeDateTarget === 'start') {
+      setStartDate(pickedKey);
+      if (!isValidDateKey(endDate) || endDate < pickedKey) {
+        setEndDate(pickedKey);
+      }
+      // Flujo continuo de 2 toques: tras elegir inicio pasa automáticamente a término
+      setActiveDateTarget('end');
+      return;
+    }
+
+    if (isValidDateKey(startDate) && pickedKey < startDate) {
+      // Si toca una fecha anterior al inicio, reancla el rango sin errores bruscos
+      setStartDate(pickedKey);
+      setEndDate(pickedKey);
+      setActiveDateTarget('end');
+      return;
+    }
+
+    setEndDate(pickedKey);
+    setActiveDateTarget(null);
+  };
+
+  const handlePrevMonth = () => {
+    if (pickerMonth === 0) {
+      setPickerYear((y) => y - 1);
+      setPickerMonth(11);
+    } else {
+      setPickerMonth((m) => m - 1);
+    }
+  };
+
+  const handleNextMonth = () => {
+    if (pickerMonth === 11) {
+      setPickerYear((y) => y + 1);
+      setPickerMonth(0);
+    } else {
+      setPickerMonth((m) => m + 1);
+    }
+  };
+
+  const handleJumpTodayInPicker = () => {
+    const todayYm = parseDateKeyYearMonth(todayKey);
+    const alreadyOnTodayMonth =
+      pickerYear === todayYm.year && pickerMonth === todayYm.month;
+    setPickerYear(todayYm.year);
+    setPickerMonth(todayYm.month);
+    if (alreadyOnTodayMonth && activeDateTarget) {
+      handlePickCalendarDay(todayKey);
     }
   };
 
   const handleApplyDuration = (deltaDays: number) => {
     const base = isValidDateKey(startDate) ? startDate : getTodayDateKey();
+    const nextEnd = addDaysKey(base, deltaDays);
     setStartDate(base);
-    setEndDate(addDaysKey(base, deltaDays));
+    setEndDate(nextEnd);
+    setActiveDateTarget(null);
     if (errorMsg) setErrorMsg(null);
   };
 
@@ -182,20 +367,28 @@ export const UniversityEvaluationModal: React.FC<
       return;
     }
     if (!isValidDateKey(startDate)) {
-      setErrorMsg('Fecha de inicio inválida. Usa formato AAAA-MM-DD.');
+      setErrorMsg('Selecciona una fecha de inicio válida.');
       return;
     }
     if (!isValidDateKey(endDate)) {
-      setErrorMsg('Fecha de término inválida. Usa formato AAAA-MM-DD.');
+      setErrorMsg('Selecciona una fecha de término válida.');
       return;
     }
     if (endDate < startDate) {
       setErrorMsg('La fecha de término debe ser igual o posterior a la de inicio.');
       return;
     }
-    if (reminderEnabled && !isValidTimeHHmm(reminderTime)) {
-      setErrorMsg('Hora de aviso inválida. Usa formato HH:mm (ej. 09:00).');
-      return;
+
+    let normalizedTime = '09:00';
+    if (reminderEnabled) {
+      const parsedTime = normalizeTimeHHmm(reminderTime);
+      if (!parsedTime) {
+        setErrorMsg('Hora de aviso inválida. Usa formato HH:mm (ej. 09:00).');
+        return;
+      }
+      normalizedTime = parsedTime;
+    } else {
+      normalizedTime = normalizeTimeHHmm(reminderTime) || '09:00';
     }
 
     onSave({
@@ -205,73 +398,91 @@ export const UniversityEvaluationModal: React.FC<
       startDate: startDate.trim(),
       endDate: endDate.trim(),
       reminderEnabled,
-      reminderTime: reminderTime.trim() || '09:00',
+      reminderTime: normalizedTime,
       notifyLastDayEvening,
       notes: notes.trim(),
     });
     onClose();
   };
 
-  const renderDateField = (
-    label: string,
-    value: string,
-    onChange: (next: string) => void
-  ) => (
-    <View style={styles.dateCol}>
-      <Text style={[styles.fieldLabel, { color: theme.textSecondary }]}>
-        {label}
-      </Text>
-      {Platform.OS === 'web' ? (
-        <View
-          style={[
-            styles.webInputWrap,
-            {
-              backgroundColor: theme.inputBg,
-              borderColor: theme.glassBorder,
-            },
-          ]}
-        >
-          {React.createElement('input', {
-            type: 'date',
-            value,
-            onChange: (event: { target: { value: string } }) =>
-              onChange(event.target.value),
-            style: {
-              width: '100%',
-              height: 40,
-              border: 'none',
-              backgroundColor: 'transparent',
-              color: theme.textPrimary,
-              fontSize: 13.5,
-              fontFamily: 'inherit',
-              colorScheme: isDark ? 'dark' : 'light',
-              cursor: 'pointer',
-            },
-          })}
-        </View>
-      ) : (
-        <TextInput
-          value={value}
-          onChangeText={onChange}
-          placeholder="2026-12-03"
-          placeholderTextColor={theme.textMuted}
-          style={[
-            styles.input,
-            {
-              backgroundColor: theme.inputBg,
-              borderColor: theme.glassBorder,
-              color: theme.textPrimary,
-            },
-          ]}
-        />
-      )}
-    </View>
-  );
-
   const validPreviewDates =
     isValidDateKey(startDate) &&
     isValidDateKey(endDate) &&
     endDate >= startDate;
+
+  const currentDurationDays = validPreviewDates
+    ? diffDateKeys(endDate, startDate)
+    : null;
+
+  const calendarWeeks = useMemo(() => {
+    const cells = buildCalendarMonthGrid(pickerYear, pickerMonth);
+    const rows: Array<typeof cells> = [];
+    for (let i = 0; i < cells.length; i += 7) {
+      rows.push(cells.slice(i, i + 7));
+    }
+    return rows;
+  }, [pickerYear, pickerMonth]);
+
+  const renderDateButton = (
+    target: 'start' | 'end',
+    label: string,
+    value: string
+  ) => {
+    const isActive = activeDateTarget === target;
+    const isTodayValue = value === todayKey;
+    const displayText = isValidDateKey(value)
+      ? isTodayValue
+        ? `Hoy · ${formatShortDateEs(value)}`
+        : formatMediumDateEs(value)
+      : 'Seleccionar';
+
+    return (
+      <View style={styles.dateCol}>
+        <Text style={[styles.fieldLabel, { color: theme.textSecondary }]}>
+          {label}
+        </Text>
+        <Pressable
+          onPress={() => handleToggleDatePicker(target)}
+          accessibilityRole="button"
+          accessibilityLabel={`${label}: ${displayText}`}
+          accessibilityState={{ expanded: isActive, selected: isActive }}
+          style={({ pressed }) => [
+            styles.dateTriggerBtn,
+            {
+              backgroundColor: isActive
+                ? theme.accentPrimarySoft
+                : theme.inputBg,
+              borderColor: isActive ? theme.accentPrimary : theme.glassBorder,
+              borderWidth: isActive ? 1.5 : 1,
+            },
+            webInteractiveStyle(),
+            pressed && { opacity: 0.85 },
+          ]}
+        >
+          <Calendar
+            size={14}
+            color={isActive ? theme.accentPrimaryLink : theme.textSecondary}
+            strokeWidth={iconMetrics.strokeWidth}
+          />
+          <Text
+            style={[
+              styles.dateTriggerText,
+              {
+                color: isActive
+                  ? theme.accentPrimaryLink
+                  : isValidDateKey(value)
+                    ? theme.textPrimary
+                    : theme.textMuted,
+              },
+            ]}
+            numberOfLines={1}
+          >
+            {displayText}
+          </Text>
+        </Pressable>
+      </View>
+    );
+  };
 
   return (
     <Modal
@@ -281,6 +492,7 @@ export const UniversityEvaluationModal: React.FC<
       onRequestClose={onClose}
     >
       <KeyboardAvoidingView
+        enabled={Platform.OS !== 'web'}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={[
           styles.backdrop,
@@ -323,8 +535,14 @@ export const UniversityEvaluationModal: React.FC<
             </View>
             <Pressable
               onPress={onClose}
-              style={[styles.closeButton, { backgroundColor: theme.pillBg }]}
+              style={[
+                styles.closeButton,
+                { backgroundColor: theme.pillBg },
+                webInteractiveStyle(),
+              ]}
               hitSlop={10}
+              accessibilityRole="button"
+              accessibilityLabel="Cerrar"
             >
               <X
                 size={18}
@@ -335,6 +553,7 @@ export const UniversityEvaluationModal: React.FC<
           </View>
 
           <ScrollView
+            ref={scrollViewRef}
             style={[styles.formScrollView, { maxHeight: scrollMaxHeight }]}
             showsVerticalScrollIndicator
             nestedScrollEnabled
@@ -366,6 +585,7 @@ export const UniversityEvaluationModal: React.FC<
                           borderWidth: selected ? 2 : 1,
                           opacity: selected ? 1 : 0.72,
                         },
+                        webInteractiveStyle(),
                       ]}
                     >
                       <Text
@@ -385,29 +605,64 @@ export const UniversityEvaluationModal: React.FC<
               <Text style={[styles.fieldLabel, { color: theme.textSecondary }]}>
                 Evaluación
               </Text>
-              <TextInput
-                value={title}
-                onChangeText={(val) => {
-                  setTitle(val);
-                  if (errorMsg) setErrorMsg(null);
-                }}
-                placeholder="Ej. Cátedra 1, Ejercicio 2, Examen..."
-                placeholderTextColor={theme.textMuted}
+              <View
                 style={[
-                  styles.input,
+                  styles.titleInputWrap,
                   {
                     backgroundColor: theme.inputBg,
-                    borderColor: theme.glassBorder,
-                    color: theme.textPrimary,
+                    borderColor: titleFocused
+                      ? theme.accentPrimaryBorder
+                      : theme.glassBorder,
                   },
                 ]}
-              />
+              >
+                <TextInput
+                  value={title}
+                  onChangeText={(val) => {
+                    setTitle(val);
+                    if (errorMsg) setErrorMsg(null);
+                  }}
+                  onFocus={() => setTitleFocused(true)}
+                  onBlur={() => setTitleFocused(false)}
+                  placeholder="Ej. Cátedra 1, Ejercicio 2, Examen..."
+                  placeholderTextColor={theme.textMuted}
+                  returnKeyType="done"
+                  style={[
+                    styles.titleInputInner,
+                    {
+                      color: theme.textPrimary,
+                      fontSize: isCompactWeb ? 16 : 14,
+                    },
+                  ]}
+                />
+                {title.length > 0 ? (
+                  <Pressable
+                    onPress={() => {
+                      setTitle('');
+                      if (errorMsg) setErrorMsg(null);
+                    }}
+                    hitSlop={8}
+                    accessibilityRole="button"
+                    accessibilityLabel="Limpiar nombre"
+                    style={[
+                      styles.clearInputBtn,
+                      { backgroundColor: theme.pillBg },
+                      webInteractiveStyle(),
+                    ]}
+                  >
+                    <X size={13} color={theme.textSecondary} strokeWidth={2.2} />
+                  </Pressable>
+                ) : null}
+              </View>
               {!isEditing ? (
                 <View style={styles.quickTitleRow}>
                   {TITLE_QUICK_CHIPS.map((preset) => (
                     <Pressable
                       key={preset}
-                      onPress={() => setTitle(preset)}
+                      onPress={() => {
+                        setTitle(preset);
+                        if (errorMsg) setErrorMsg(null);
+                      }}
                       style={[
                         styles.quickPresetPill,
                         {
@@ -420,6 +675,7 @@ export const UniversityEvaluationModal: React.FC<
                               ? theme.accentPrimaryBorder
                               : theme.glassBorder,
                         },
+                        webInteractiveStyle(),
                       ]}
                     >
                       <Text
@@ -463,6 +719,7 @@ export const UniversityEvaluationModal: React.FC<
                             : theme.glassBorder,
                           borderWidth: selected ? 1.5 : 1,
                         },
+                        webInteractiveStyle(),
                       ]}
                     >
                       <View
@@ -485,59 +742,331 @@ export const UniversityEvaluationModal: React.FC<
               </View>
             </View>
 
-            {/* Ventana de fechas inicio -> término */}
-            <View style={styles.fieldGroup}>
+            {/* Ventana de fechas inicio -> término con calendario integrado fluido */}
+            <View
+              style={styles.fieldGroup}
+              onLayout={(e) => {
+                dateSectionYRef.current = e.nativeEvent.layout.y;
+              }}
+            >
               <View
                 style={[
                   styles.dateGrid,
-                  isNarrowScreen && styles.dateGridStacked,
+                  isVeryNarrow && styles.dateGridStacked,
                 ]}
               >
-                {renderDateField(
-                  'Fecha inicio',
-                  startDate,
-                  handleStartDateChange
-                )}
-                {renderDateField('Fecha término', endDate, (val) => {
-                  setEndDate(val);
-                  if (errorMsg) setErrorMsg(null);
+                {renderDateButton('start', 'Fecha inicio', startDate)}
+                {renderDateButton('end', 'Fecha término', endDate)}
+              </View>
+
+              {activeDateTarget !== null ? (
+                <View
+                  style={[
+                    styles.inlineCalendarBox,
+                    {
+                      backgroundColor: theme.inputBg,
+                      borderColor: theme.accentPrimaryBorder,
+                    },
+                  ]}
+                >
+                  <View style={styles.inlineCalTopRow}>
+                    <View
+                      style={[
+                        styles.inlineCalStepPill,
+                        { backgroundColor: theme.accentPrimarySoft },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.inlineCalStepText,
+                          { color: theme.accentPrimaryLink },
+                        ]}
+                      >
+                        {activeDateTarget === 'start'
+                          ? 'Elige fecha de inicio'
+                          : 'Elige fecha de término'}
+                      </Text>
+                    </View>
+
+                    <View style={styles.inlineCalTopActions}>
+                      <Pressable
+                        onPress={handleJumpTodayInPicker}
+                        style={({ pressed }) => [
+                          styles.inlineCalMiniBtn,
+                          {
+                            backgroundColor: theme.pillBg,
+                            borderColor: theme.glassBorder,
+                          },
+                          webInteractiveStyle(),
+                          pressed && { opacity: 0.75 },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.inlineCalMiniBtnText,
+                            { color: theme.textPrimary },
+                          ]}
+                        >
+                          Hoy
+                        </Text>
+                      </Pressable>
+                      <Pressable
+                        onPress={() => setActiveDateTarget(null)}
+                        style={({ pressed }) => [
+                          styles.inlineCalMiniBtn,
+                          {
+                            backgroundColor: theme.accentPrimarySoft,
+                            borderColor: theme.accentPrimaryBorder,
+                          },
+                          webInteractiveStyle(),
+                          pressed && { opacity: 0.75 },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.inlineCalMiniBtnText,
+                            { color: theme.accentPrimaryLink },
+                          ]}
+                        >
+                          Listo
+                        </Text>
+                      </Pressable>
+                    </View>
+                  </View>
+
+                  <View style={styles.inlineCalMonthRow}>
+                    <Pressable
+                      onPress={handlePrevMonth}
+                      accessibilityRole="button"
+                      accessibilityLabel="Mes anterior"
+                      style={({ pressed }) => [
+                        styles.inlineCalNavBtn,
+                        {
+                          backgroundColor: theme.pillBg,
+                          borderColor: theme.glassBorder,
+                        },
+                        webInteractiveStyle(),
+                        pressed && { opacity: 0.72 },
+                      ]}
+                    >
+                      <ChevronLeft
+                        size={14}
+                        color={theme.textPrimary}
+                        strokeWidth={2.2}
+                      />
+                    </Pressable>
+
+                    <Text
+                      style={[
+                        styles.inlineCalMonthLabel,
+                        { color: theme.textPrimary },
+                      ]}
+                    >
+                      {MONTHS_TITLE_ES[pickerMonth]} {pickerYear}
+                    </Text>
+
+                    <Pressable
+                      onPress={handleNextMonth}
+                      accessibilityRole="button"
+                      accessibilityLabel="Mes siguiente"
+                      style={({ pressed }) => [
+                        styles.inlineCalNavBtn,
+                        {
+                          backgroundColor: theme.pillBg,
+                          borderColor: theme.glassBorder,
+                        },
+                        webInteractiveStyle(),
+                        pressed && { opacity: 0.72 },
+                      ]}
+                    >
+                      <ChevronRight
+                        size={14}
+                        color={theme.textPrimary}
+                        strokeWidth={2.2}
+                      />
+                    </Pressable>
+                  </View>
+
+                  <View style={styles.inlineCalWeekdaysRow}>
+                    {WEEKDAYS_SHORT_ES.map((dayLabel) => (
+                      <Text
+                        key={dayLabel}
+                        style={[
+                          styles.inlineCalWeekdayText,
+                          { color: theme.textMuted },
+                        ]}
+                      >
+                        {dayLabel}
+                      </Text>
+                    ))}
+                  </View>
+
+                  <View style={styles.inlineCalGrid}>
+                    {calendarWeeks.map((week, wIdx) => (
+                      <View
+                        key={week[0]?.dateKey ?? wIdx}
+                        style={styles.inlineCalWeekRow}
+                      >
+                        {week.map((cell) => {
+                          const isStart =
+                            isValidDateKey(startDate) &&
+                            cell.dateKey === startDate;
+                          const isEnd =
+                            isValidDateKey(endDate) && cell.dateKey === endDate;
+                          const isSelectedEdge = isStart || isEnd;
+                          const isInRange =
+                            validPreviewDates &&
+                            cell.dateKey > startDate &&
+                            cell.dateKey < endDate;
+                          const isToday = cell.dateKey === todayKey;
+
+                          return (
+                            <Pressable
+                              key={cell.dateKey}
+                              onPress={() => handlePickCalendarDay(cell.dateKey)}
+                              accessibilityRole="button"
+                              accessibilityLabel={formatMediumDateEs(cell.dateKey)}
+                              accessibilityState={{ selected: isSelectedEdge }}
+                              style={({ pressed }) => [
+                                styles.inlineCalDayCell,
+                                isInRange && {
+                                  backgroundColor: theme.accentPrimarySoft,
+                                },
+                                isStart &&
+                                  validPreviewDates &&
+                                  endDate > startDate && {
+                                    backgroundColor: theme.accentPrimarySoft,
+                                    borderTopLeftRadius: 10,
+                                    borderBottomLeftRadius: 10,
+                                  },
+                                isEnd &&
+                                  validPreviewDates &&
+                                  endDate > startDate && {
+                                    backgroundColor: theme.accentPrimarySoft,
+                                    borderTopRightRadius: 10,
+                                    borderBottomRightRadius: 10,
+                                  },
+                                webInteractiveStyle(),
+                                pressed && { opacity: 0.75 },
+                              ]}
+                            >
+                              <View
+                                style={[
+                                  styles.inlineCalDayPill,
+                                  isSelectedEdge && {
+                                    backgroundColor: theme.accentPrimary,
+                                  },
+                                  !isSelectedEdge &&
+                                    isToday && {
+                                      borderWidth: 1.5,
+                                      borderColor: theme.accentPrimaryBorder,
+                                    },
+                                ]}
+                              >
+                                <Text
+                                  style={[
+                                    styles.inlineCalDayText,
+                                    {
+                                      color: isSelectedEdge
+                                        ? theme.accentPrimaryText
+                                        : isInRange || isToday
+                                          ? theme.accentPrimaryLink
+                                          : cell.inCurrentMonth
+                                            ? theme.textPrimary
+                                            : theme.textMuted,
+                                      opacity:
+                                        !cell.inCurrentMonth &&
+                                        !isSelectedEdge &&
+                                        !isInRange
+                                          ? 0.45
+                                          : 1,
+                                    },
+                                  ]}
+                                >
+                                  {cell.dayNumber}
+                                </Text>
+                              </View>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                    ))}
+                  </View>
+                </View>
+              ) : null}
+
+              <View style={styles.quickTitleRow}>
+                {DURATION_PRESETS.map((dur) => {
+                  const isActiveDur = currentDurationDays === dur.deltaDays;
+                  return (
+                    <Pressable
+                      key={dur.label}
+                      onPress={() => handleApplyDuration(dur.deltaDays)}
+                      style={[
+                        styles.quickPresetPill,
+                        {
+                          backgroundColor: isActiveDur
+                            ? theme.accentPrimarySoft
+                            : theme.pillBg,
+                          borderColor: isActiveDur
+                            ? theme.accentPrimaryBorder
+                            : theme.glassBorder,
+                        },
+                        webInteractiveStyle(),
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.quickPresetText,
+                          {
+                            color: isActiveDur
+                              ? theme.accentPrimaryLink
+                              : theme.textSecondary,
+                          },
+                        ]}
+                      >
+                        {dur.label}
+                      </Text>
+                    </Pressable>
+                  );
                 })}
               </View>
 
-              <View style={styles.quickTitleRow}>
-                {DURATION_PRESETS.map((dur) => (
-                  <Pressable
-                    key={dur.label}
-                    onPress={() => handleApplyDuration(dur.deltaDays)}
-                    style={[
-                      styles.quickPresetPill,
-                      {
-                        backgroundColor: theme.pillBg,
-                        borderColor: theme.glassBorder,
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.quickPresetText,
-                        { color: theme.textSecondary },
-                      ]}
-                    >
-                      {dur.label}
-                    </Text>
-                  </Pressable>
-                ))}
-              </View>
-
               {validPreviewDates ? (
-                <Text
+                <View
                   style={[
-                    styles.rangePreview,
-                    { color: isDark ? '#60A5FA' : '#2563EB' },
+                    styles.rangePreviewPill,
+                    {
+                      backgroundColor: theme.accentPrimarySoft,
+                      borderColor: theme.accentPrimaryBorder,
+                    },
                   ]}
                 >
-                  {formatEvaluationRangeNotion(startDate, endDate, false)}
-                </Text>
+                  <Calendar
+                    size={13}
+                    color={theme.accentPrimaryLink}
+                    strokeWidth={2}
+                  />
+                  <Text
+                    style={[
+                      styles.rangePreview,
+                      { color: theme.accentPrimaryLink },
+                    ]}
+                  >
+                    {formatEvaluationRangeNotion(startDate, endDate, false)}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.rangePreviewDays,
+                      { color: theme.textSecondary },
+                    ]}
+                  >
+                    ·{' '}
+                    {currentDurationDays === 0
+                      ? '1 día'
+                      : `${(currentDurationDays ?? 0) + 1} días`}
+                  </Text>
+                </View>
               ) : null}
             </View>
 
@@ -606,7 +1135,10 @@ export const UniversityEvaluationModal: React.FC<
                         return (
                           <Pressable
                             key={hhmm}
-                            onPress={() => setReminderTime(hhmm)}
+                            onPress={() => {
+                              setReminderTime(hhmm);
+                              if (errorMsg) setErrorMsg(null);
+                            }}
                             style={[
                               styles.timeChip,
                               {
@@ -617,6 +1149,7 @@ export const UniversityEvaluationModal: React.FC<
                                   ? theme.accentPrimaryBorder
                                   : theme.glassBorder,
                               },
+                              webInteractiveStyle(),
                             ]}
                           >
                             <Text
@@ -636,9 +1169,13 @@ export const UniversityEvaluationModal: React.FC<
                       })}
                       <TextInput
                         value={reminderTime}
-                        onChangeText={setReminderTime}
+                        onChangeText={(val) => {
+                          setReminderTime(val);
+                          if (errorMsg) setErrorMsg(null);
+                        }}
                         placeholder="09:00"
                         placeholderTextColor={theme.textMuted}
+                        keyboardType="numbers-and-punctuation"
                         maxLength={5}
                         style={[
                           styles.timeCustomInput,
@@ -646,6 +1183,8 @@ export const UniversityEvaluationModal: React.FC<
                             backgroundColor: theme.card,
                             borderColor: theme.glassBorder,
                             color: theme.textPrimary,
+                            width: isCompactWeb ? 78 : 68,
+                            fontSize: isCompactWeb ? 16 : 12,
                           },
                         ]}
                       />
@@ -697,7 +1236,7 @@ export const UniversityEvaluationModal: React.FC<
                     >
                       {status === 'completed'
                         ? 'Estado Completado: no se enviarán notificaciones.'
-                        : `Te avisaremos cada día a las ${reminderTime || '09:00'} desde el ${formatShortDateEs(startDate)} hasta el ${formatShortDateEs(endDate)}.`}
+                        : `Te avisaremos cada día a las ${normalizeTimeHHmm(reminderTime) || '09:00'} desde el ${formatShortDateEs(startDate)} hasta el ${formatShortDateEs(endDate)}.`}
                     </Text>
                   ) : null}
                 </>
@@ -722,24 +1261,29 @@ export const UniversityEvaluationModal: React.FC<
                     backgroundColor: theme.inputBg,
                     borderColor: theme.glassBorder,
                     color: theme.textPrimary,
+                    fontSize: isCompactWeb ? 16 : 13,
                   },
                 ]}
               />
             </View>
-
-            {errorMsg ? (
-              <View
-                style={[
-                  styles.errorBanner,
-                  { backgroundColor: theme.dangerSoft },
-                ]}
-              >
-                <Text style={[styles.errorText, { color: theme.danger }]}>
-                  {errorMsg}
-                </Text>
-              </View>
-            ) : null}
           </ScrollView>
+
+          {/* Error siempre visible sobre el footer */}
+          {errorMsg ? (
+            <View
+              style={[
+                styles.errorBanner,
+                {
+                  backgroundColor: theme.dangerSoft,
+                  borderColor: theme.accentPrimaryBorder,
+                },
+              ]}
+            >
+              <Text style={[styles.errorText, { color: theme.danger }]}>
+                {errorMsg}
+              </Text>
+            </View>
+          ) : null}
 
           <View style={[styles.footerRow, { borderTopColor: theme.divider }]}>
             {isEditing && evaluation && onDelete ? (
@@ -760,6 +1304,7 @@ export const UniversityEvaluationModal: React.FC<
                       ? theme.danger
                       : theme.glassBorder,
                   },
+                  webInteractiveStyle(),
                   pressed && { opacity: 0.8 },
                 ]}
               >
@@ -781,6 +1326,7 @@ export const UniversityEvaluationModal: React.FC<
                     backgroundColor: theme.pillBg,
                     borderColor: theme.glassBorder,
                   },
+                  webInteractiveStyle(),
                 ]}
               >
                 <Text
@@ -794,6 +1340,7 @@ export const UniversityEvaluationModal: React.FC<
                 style={({ pressed }) => [
                   styles.saveBtn,
                   { backgroundColor: theme.accentPrimary },
+                  webInteractiveStyle(),
                   pressed && { opacity: 0.88 },
                 ]}
               >
@@ -896,19 +1443,133 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
   },
-  input: {
+  titleInputWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
     borderWidth: 1,
     borderRadius: radii.md,
-    paddingHorizontal: spacing.md,
-    height: 42,
-    fontSize: 14,
+    paddingLeft: spacing.md,
+    paddingRight: 8,
+    height: 44,
+    gap: 6,
   },
-  webInputWrap: {
+  titleInputInner: {
+    flex: 1,
+    minWidth: 0,
+    height: '100%',
+  },
+  clearInputBtn: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dateTriggerBtn: {
+    borderRadius: radii.md,
+    paddingHorizontal: 12,
+    height: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  dateTriggerText: {
+    flex: 1,
+    fontSize: 13.5,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  inlineCalendarBox: {
     borderWidth: 1,
     borderRadius: radii.md,
+    padding: 10,
+    gap: 8,
+    marginTop: 2,
+  },
+  inlineCalTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    flexWrap: 'wrap',
+  },
+  inlineCalStepPill: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: radii.pill,
+  },
+  inlineCalStepText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  inlineCalTopActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  inlineCalMiniBtn: {
     paddingHorizontal: 10,
-    height: 42,
+    paddingVertical: 4,
+    borderRadius: radii.pill,
+    borderWidth: 1,
+  },
+  inlineCalMiniBtnText: {
+    fontSize: 11.5,
+    fontWeight: '600',
+  },
+  inlineCalMonthRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  inlineCalNavBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: radii.pill,
+    borderWidth: 1,
+    alignItems: 'center',
     justifyContent: 'center',
+  },
+  inlineCalMonthLabel: {
+    fontSize: 13.5,
+    fontWeight: '700',
+  },
+  inlineCalWeekdaysRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  inlineCalWeekdayText: {
+    flex: 1,
+    textAlign: 'center',
+    fontSize: 10.5,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+  },
+  inlineCalGrid: {
+    gap: 3,
+  },
+  inlineCalWeekRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  inlineCalDayCell: {
+    flex: 1,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  inlineCalDayPill: {
+    width: 30,
+    height: 30,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  inlineCalDayText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
   },
   quickTitleRow: {
     flexDirection: 'row',
@@ -959,10 +1620,26 @@ const styles = StyleSheet.create({
     minWidth: 0,
     gap: 6,
   },
+  rangePreviewPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+    borderWidth: 1,
+    borderRadius: radii.squircle,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    marginTop: 2,
+  },
   rangePreview: {
     fontSize: 12,
     fontWeight: '600',
-    marginTop: 2,
+    flexShrink: 1,
+  },
+  rangePreviewDays: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
   },
   notifBox: {
     borderWidth: 1,
@@ -1017,9 +1694,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: radii.pill,
     paddingHorizontal: 10,
-    height: 29,
-    width: 68,
-    fontSize: 12,
+    height: 30,
     textAlign: 'center',
     fontVariant: ['tabular-nums'],
   },
@@ -1037,13 +1712,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: 10,
     minHeight: 62,
-    fontSize: 13,
     textAlignVertical: 'top',
   },
   errorBanner: {
+    borderWidth: 1,
     borderRadius: radii.squircle,
     paddingHorizontal: 12,
     paddingVertical: 9,
+    flexShrink: 0,
   },
   errorText: {
     fontSize: 12.5,
