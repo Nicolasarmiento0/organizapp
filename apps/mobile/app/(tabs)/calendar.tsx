@@ -9,13 +9,20 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import type { TaskRecord, WorkBlockRecord } from '@organiza/shared/schema';
+import { useLocalSearchParams } from 'expo-router';
+import type {
+  TaskRecord,
+  UniversityEvaluationRecord,
+  WorkBlockRecord,
+} from '@organiza/shared/schema';
 import {
   AlarmSleep,
   ArrowRight,
   Calendar,
   Check,
   Circle,
+  Flag,
+  GraduationCap,
   Plus,
 } from '../../src/components/icons';
 import { LiquidGlassCard } from '../../src/components/glass/LiquidGlassCard';
@@ -38,10 +45,21 @@ import {
 } from '../../src/features/calendar';
 import { MiniCalendarBento } from '../../src/features/dashboard';
 import {
+  ReminderEditorModal,
   SnoozeMenuModal,
   formatReminderClock,
+  useRemindersManager,
+  type ReminderEditorSavePayload,
   type SnoozePreset,
 } from '../../src/features/reminders';
+import {
+  UniversityEvaluationModal,
+  formatShortDateEs,
+  isValidDateKey,
+  resolveCoursePalette,
+  useUniversityManager,
+  type UniversityEvaluationSavePayload,
+} from '../../src/features/university';
 import { getTodayDateKey } from '../../src/db/client';
 import { authClient, resolveActiveUserId } from '../../src/services/authClient';
 import {
@@ -70,6 +88,7 @@ export default function CalendarScheduleScreen() {
   const { data: session } = authClient.useSession();
   const activeUserId = resolveActiveUserId(session?.user?.id);
   const todayKey = getTodayDateKey();
+  const params = useLocalSearchParams<{ date?: string }>();
 
   const {
     nowMinutes,
@@ -81,8 +100,12 @@ export default function CalendarScheduleScreen() {
     goToToday,
     allWorkBlocks,
     allTasks,
+    allUniversityCourses,
+    allUniversityEvaluations,
     blocks,
     allDayBlocks,
+    allDayReminders,
+    allDayUniversityEvaluations,
     timedBlocks,
     timedReminders,
     overdueReminders,
@@ -97,6 +120,7 @@ export default function CalendarScheduleScreen() {
     updateWorkBlock,
     removeWorkBlock,
     toggleReminderComplete,
+    toggleUniversityEvaluationComplete,
     rescheduleReminderToSlot,
     scheduleUnscheduledTaskToSlot,
     bringOverdueReminderToNow,
@@ -111,6 +135,23 @@ export default function CalendarScheduleScreen() {
     applyRotation6x4Schedule,
     clearFutureShifts,
   } = useCalendarSchedule(todayKey, activeUserId);
+
+  const { updateReminder, deleteReminder } = useRemindersManager(activeUserId);
+  const { updateEvaluation, deleteEvaluation } =
+    useUniversityManager(activeUserId);
+
+  const lastAppliedParamDateRef = useRef<string | null>(null);
+  useEffect(() => {
+    const rawDate = typeof params.date === 'string' ? params.date.trim() : '';
+    if (
+      rawDate &&
+      isValidDateKey(rawDate) &&
+      lastAppliedParamDateRef.current !== rawDate
+    ) {
+      lastAppliedParamDateRef.current = rawDate;
+      setSelectedDateKey(rawDate);
+    }
+  }, [params.date, setSelectedDateKey]);
 
   const timelineRef = useRef<TimelineCanvasHandle>(null);
 
@@ -137,6 +178,11 @@ export default function CalendarScheduleScreen() {
   const [snoozeTargetTask, setSnoozeTargetTask] = useState<TaskRecord | null>(
     null
   );
+  const [editingReminder, setEditingReminder] = useState<TaskRecord | null>(
+    null
+  );
+  const [editingUniversityEval, setEditingUniversityEval] =
+    useState<UniversityEvaluationRecord | null>(null);
   const [dragGhost, setDragGhost] = useState<DragGhostState | null>(null);
 
   const [feedbackToast, setFeedbackToast] = useState<string | null>(null);
@@ -281,6 +327,58 @@ export default function CalendarScheduleScreen() {
     [showToast, snoozeReminder]
   );
 
+  const handleSaveReminderModal = useCallback(
+    (payload: ReminderEditorSavePayload) => {
+      if (!editingReminder) return;
+      updateReminder(editingReminder.id, {
+        title: payload.title,
+        notes: payload.notes || null,
+        priority: payload.priority,
+        isFlagged: payload.isFlagged,
+        dueDate: payload.dueDate,
+        reminderAt: payload.reminderAt,
+        category: payload.reminderAt ? 'reminder' : editingReminder.category,
+      });
+      showToast('Recordatorio actualizado');
+    },
+    [editingReminder, showToast, updateReminder]
+  );
+
+  const handleSaveUniversityEvalModal = useCallback(
+    (payload: UniversityEvaluationSavePayload) => {
+      if (!editingUniversityEval) return;
+      updateEvaluation(editingUniversityEval.id, payload);
+      showToast(
+        payload.status === 'completed'
+          ? 'Evaluación completada · Avisos diarios detenidos'
+          : `Evaluación "${payload.title}" actualizada`
+      );
+    },
+    [editingUniversityEval, showToast, updateEvaluation]
+  );
+
+  const handleToggleUniversityComplete = useCallback(
+    (evaluationId: string) => {
+      const item = allDayUniversityEvaluations.find(
+        (entry) => entry.evaluation.id === evaluationId
+      );
+      toggleUniversityEvaluationComplete(evaluationId);
+      if (item) {
+        const willComplete = item.evaluation.status !== 'completed';
+        showToast(
+          willComplete
+            ? 'Evaluación completada · Avisos detenidos'
+            : 'Evaluación reabierta'
+        );
+      }
+    },
+    [
+      allDayUniversityEvaluations,
+      showToast,
+      toggleUniversityEvaluationComplete,
+    ]
+  );
+
   const handleQuickScheduleUnscheduled = useCallback(
     (task: TaskRecord, startMinutes: number) => {
       scheduleUnscheduledTaskToSlot(task.id, selectedDateKey, startMinutes, 60);
@@ -335,11 +433,26 @@ export default function CalendarScheduleScreen() {
     : Math.max(insets.bottom, Platform.OS === 'ios' ? 16 : 12) + 74;
 
   const daySummaryText = useMemo(() => {
-    const blockLabel = `${blocks.length} ${blocks.length === 1 ? 'bloque' : 'bloques'}`;
-    const remLabel = `${timedReminders.length} ${timedReminders.length === 1 ? 'aviso' : 'avisos'}`;
-    const habitLabel = `${anchoredHabits.length} ${anchoredHabits.length === 1 ? 'hábito' : 'hábitos'}`;
-    return `${blockLabel} · ${remLabel} · ${habitLabel}`;
-  }, [anchoredHabits.length, blocks.length, timedReminders.length]);
+    const parts: string[] = [];
+    parts.push(`${blocks.length} ${blocks.length === 1 ? 'bloque' : 'bloques'}`);
+    if (allDayUniversityEvaluations.length > 0) {
+      parts.push(
+        `${allDayUniversityEvaluations.length} ${allDayUniversityEvaluations.length === 1 ? 'eval. U' : 'evals. U'}`
+      );
+    }
+    parts.push(
+      `${allDayReminders.length} ${allDayReminders.length === 1 ? 'aviso' : 'avisos'}`
+    );
+    parts.push(
+      `${anchoredHabits.length} ${anchoredHabits.length === 1 ? 'hábito' : 'hábitos'}`
+    );
+    return parts.join(' · ');
+  }, [
+    allDayReminders.length,
+    allDayUniversityEvaluations.length,
+    anchoredHabits.length,
+    blocks.length,
+  ]);
 
   const monthPreviewBlocks = useMemo(
     () => [...allDayBlocks, ...timedBlocks],
@@ -354,6 +467,8 @@ export default function CalendarScheduleScreen() {
       nowMinutes={nowMinutes}
       liveNextUp={liveNextUp}
       allDayBlocks={allDayBlocks}
+      allDayReminders={allDayReminders}
+      allDayUniversityEvaluations={allDayUniversityEvaluations}
       timedBlocks={timedBlocks}
       timedReminders={timedReminders}
       overdueReminders={overdueReminders}
@@ -361,6 +476,9 @@ export default function CalendarScheduleScreen() {
       externalDropPreview={externalDropPreview}
       bottomContentPadding={dockClearance + (isTrayOpen ? 164 : 24)}
       onPressBlock={handleOpenEditBlock}
+      onPressReminder={(task) => setEditingReminder(task)}
+      onPressUniversityEvaluation={(ev) => setEditingUniversityEval(ev)}
+      onToggleUniversityEvaluationComplete={handleToggleUniversityComplete}
       onMoveBlock={handleMoveBlock}
       onResizeBlock={handleResizeBlock}
       onLongPressEmptySlot={openCreateModalAt}
@@ -373,9 +491,25 @@ export default function CalendarScheduleScreen() {
   );
 
   const isFullHeightMonthViewport = width >= 860 && height >= 720;
-  const remainingPreviewSlots = Math.max(0, 5 - monthPreviewBlocks.length);
-  const previewReminders = timedReminders.slice(0, remainingPreviewSlots);
-  const totalPreviewItems = monthPreviewBlocks.length + timedReminders.length;
+  const maxMonthPreviewRows = 6;
+  const previewUniversityEvals = allDayUniversityEvaluations.slice(
+    0,
+    maxMonthPreviewRows
+  );
+  const remainingAfterUni = Math.max(
+    0,
+    maxMonthPreviewRows - previewUniversityEvals.length
+  );
+  const previewReminders = allDayReminders.slice(0, remainingAfterUni);
+  const remainingAfterReminders = Math.max(
+    0,
+    remainingAfterUni - previewReminders.length
+  );
+  const previewBlocks = monthPreviewBlocks.slice(0, remainingAfterReminders);
+  const totalPreviewItems =
+    allDayUniversityEvaluations.length +
+    allDayReminders.length +
+    monthPreviewBlocks.length;
 
   return (
     <SafeAreaView
@@ -421,6 +555,8 @@ export default function CalendarScheduleScreen() {
                 todayKey={todayKey}
                 allWorkBlocks={allWorkBlocks}
                 tasks={allTasks}
+                universityCourses={allUniversityCourses}
+                universityEvaluations={allUniversityEvaluations}
                 onSelectDate={setSelectedDateKey}
                 onPrevMonth={goToPrevMonth}
                 onNextMonth={goToNextMonth}
@@ -439,6 +575,8 @@ export default function CalendarScheduleScreen() {
               todayKey={todayKey}
               allWorkBlocks={allWorkBlocks}
               tasks={allTasks}
+              universityCourses={allUniversityCourses}
+              universityEvaluations={allUniversityEvaluations}
               onSelectDate={setSelectedDateKey}
               onPrevMonth={goToPrevMonth}
               onNextMonth={goToNextMonth}
@@ -464,6 +602,8 @@ export default function CalendarScheduleScreen() {
                 todayKey={todayKey}
                 allWorkBlocks={allWorkBlocks}
                 tasks={allTasks}
+                universityCourses={allUniversityCourses}
+                universityEvaluations={allUniversityEvaluations}
                 onSelectDate={setSelectedDateKey}
                 onPrevMonth={goToPrevMonth}
                 onNextMonth={goToNextMonth}
@@ -551,7 +691,193 @@ export default function CalendarScheduleScreen() {
                   </Pressable>
                 ) : (
                   <View style={styles.dayPreviewList}>
-                    {monthPreviewBlocks.slice(0, 5).map((blk) => {
+                    {/* 1. Evaluaciones de Universidad vigentes en este día */}
+                    {previewUniversityEvals.map((item) => {
+                      const pal = resolveCoursePalette(item.course.color, isDark);
+                      const isDone = item.evaluation.status === 'completed';
+                      const isDeadline = item.isEndDay && !isDone;
+                      const effectiveEndDate =
+                        item.evaluation.endDate >= item.evaluation.startDate
+                          ? item.evaluation.endDate
+                          : item.evaluation.startDate;
+                      const badgeText = isDone
+                        ? 'Realizada'
+                        : isDeadline
+                          ? 'Cierra hoy'
+                          : `Hasta ${formatShortDateEs(effectiveEndDate)}`;
+
+                      return (
+                        <Pressable
+                          key={`uni-${item.evaluation.id}`}
+                          onPress={() => setEditingUniversityEval(item.evaluation)}
+                          style={[
+                            styles.dayPreviewRow,
+                            {
+                              backgroundColor: isDone
+                                ? theme.cardElevated
+                                : pal.columnBg,
+                              borderColor: isDeadline
+                                ? CALENDAR_COLORS.coral
+                                : pal.columnBorder,
+                            },
+                            isDone && { opacity: 0.65 },
+                          ]}
+                        >
+                          <Pressable
+                            onPress={(e) => {
+                              e.stopPropagation();
+                              handleToggleUniversityComplete(item.evaluation.id);
+                            }}
+                            hitSlop={8}
+                          >
+                            {isDone ? (
+                              <Check
+                                size={15}
+                                color={CALENDAR_COLORS.habitEmerald}
+                                strokeWidth={2.4}
+                              />
+                            ) : (
+                              <GraduationCap
+                                size={15}
+                                color={isDeadline ? CALENDAR_COLORS.coral : pal.swatch}
+                                strokeWidth={2}
+                              />
+                            )}
+                          </Pressable>
+
+                          <View style={styles.dayPreviewTitleWrap}>
+                            <Text
+                              style={[
+                                styles.dayPreviewRowTitle,
+                                { color: theme.textPrimary },
+                                isDone && {
+                                  textDecorationLine: 'line-through',
+                                  color: theme.textMuted,
+                                },
+                              ]}
+                              numberOfLines={1}
+                            >
+                              {item.evaluation.title}
+                            </Text>
+                            <Text
+                              style={[
+                                styles.dayPreviewCourseSub,
+                                { color: pal.pillText },
+                              ]}
+                              numberOfLines={1}
+                            >
+                              {item.course.name}
+                            </Text>
+                          </View>
+
+                          <View
+                            style={[
+                              styles.dayPreviewTimePill,
+                              {
+                                backgroundColor: isDeadline
+                                  ? CALENDAR_COLORS.coral
+                                  : pal.pillBg,
+                              },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.dayPreviewTimeText,
+                                {
+                                  color: isDeadline ? '#FFFFFF' : pal.pillText,
+                                },
+                              ]}
+                            >
+                              {badgeText}
+                            </Text>
+                          </View>
+                        </Pressable>
+                      );
+                    })}
+
+                    {/* 2. Todos los recordatorios del día (con hora o todo el día) */}
+                    {previewReminders.map((task) => {
+                      const clock = formatReminderClock(task.reminderAt);
+                      return (
+                        <Pressable
+                          key={`rem-${task.id}`}
+                          onPress={() => setEditingReminder(task)}
+                          style={[
+                            styles.dayPreviewRow,
+                            {
+                              backgroundColor: theme.cardElevated,
+                              borderColor: theme.glassBorder,
+                            },
+                          ]}
+                        >
+                          <Pressable
+                            onPress={(e) => {
+                              e.stopPropagation();
+                              toggleReminderComplete(task.id);
+                            }}
+                            hitSlop={8}
+                          >
+                            {task.isCompleted ? (
+                              <Check
+                                size={15}
+                                color={CALENDAR_COLORS.habitEmerald}
+                                strokeWidth={2.4}
+                              />
+                            ) : (
+                              <Circle
+                                size={15}
+                                color={CALENDAR_COLORS.reminderCoral}
+                                strokeWidth={2}
+                              />
+                            )}
+                          </Pressable>
+
+                          <Text
+                            style={[
+                              styles.dayPreviewRowTitle,
+                              { color: theme.textPrimary },
+                              task.isCompleted && {
+                                textDecorationLine: 'line-through',
+                                color: theme.textMuted,
+                              },
+                            ]}
+                            numberOfLines={1}
+                          >
+                            {task.title}
+                          </Text>
+
+                          {task.isFlagged && !task.isCompleted ? (
+                            <Flag
+                              size={11}
+                              color={CALENDAR_COLORS.reminderCoral}
+                              strokeWidth={2}
+                            />
+                          ) : null}
+
+                          <View
+                            style={[
+                              styles.dayPreviewTimePill,
+                              {
+                                backgroundColor:
+                                  CALENDAR_COLORS.reminderCoralSoft,
+                              },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.dayPreviewTimeText,
+                                { color: CALENDAR_COLORS.reminderCoral },
+                              ]}
+                            >
+                              {clock ?? 'Todo el día'}
+                            </Text>
+                          </View>
+                        </Pressable>
+                      );
+                    })}
+
+                    {/* 3. Bloques y turnos programados del día */}
+                    {previewBlocks.map((blk) => {
                       const timeText = blk.isAllDay
                         ? 'Todo el día'
                         : blk.isOvernightContinuation
@@ -616,66 +942,7 @@ export default function CalendarScheduleScreen() {
                       );
                     })}
 
-                    {previewReminders.map((task) => (
-                      <Pressable
-                        key={`rem-${task.id}`}
-                        onPress={() => toggleReminderComplete(task.id)}
-                        style={[
-                          styles.dayPreviewRow,
-                          {
-                            backgroundColor: theme.cardElevated,
-                            borderColor: theme.glassBorder,
-                          },
-                        ]}
-                      >
-                        {task.isCompleted ? (
-                          <Check
-                            size={15}
-                            color={CALENDAR_COLORS.habitEmerald}
-                            strokeWidth={2.4}
-                          />
-                        ) : (
-                          <Circle
-                            size={15}
-                            color={CALENDAR_COLORS.reminderCoral}
-                            strokeWidth={2}
-                          />
-                        )}
-                        <Text
-                          style={[
-                            styles.dayPreviewRowTitle,
-                            { color: theme.textPrimary },
-                            task.isCompleted && {
-                              textDecorationLine: 'line-through',
-                              color: theme.textMuted,
-                            },
-                          ]}
-                          numberOfLines={1}
-                        >
-                          {task.title}
-                        </Text>
-                        <View
-                          style={[
-                            styles.dayPreviewTimePill,
-                            {
-                              backgroundColor:
-                                CALENDAR_COLORS.reminderCoralSoft,
-                            },
-                          ]}
-                        >
-                          <Text
-                            style={[
-                              styles.dayPreviewTimeText,
-                              { color: CALENDAR_COLORS.reminderCoral },
-                            ]}
-                          >
-                            {formatReminderClock(task.reminderAt) ?? ''}
-                          </Text>
-                        </View>
-                      </Pressable>
-                    ))}
-
-                    {totalPreviewItems > 5 ? (
+                    {totalPreviewItems > maxMonthPreviewRows ? (
                       <Pressable
                         onPress={() => handleChangeViewMode('day')}
                         style={styles.dayPreviewMoreBtn}
@@ -686,7 +953,7 @@ export default function CalendarScheduleScreen() {
                             { color: CALENDAR_COLORS.coral },
                           ]}
                         >
-                          Ver {totalPreviewItems - 5} más en Agenda
+                          Ver {totalPreviewItems - maxMonthPreviewRows} más en Agenda
                         </Text>
                       </Pressable>
                     ) : null}
@@ -806,6 +1073,36 @@ export default function CalendarScheduleScreen() {
         task={snoozeTargetTask}
         onClose={() => setSnoozeTargetTask(null)}
         onSelectPreset={handleSelectSnooze}
+      />
+
+      {/* Modal Edición Rápida de Recordatorio desde Calendario */}
+      <ReminderEditorModal
+        visible={Boolean(editingReminder)}
+        task={editingReminder}
+        defaultDueDate={selectedDateKey}
+        onClose={() => setEditingReminder(null)}
+        onSave={handleSaveReminderModal}
+        onDelete={(taskId) => {
+          deleteReminder(taskId);
+          setEditingReminder(null);
+          showToast('Recordatorio eliminado');
+        }}
+      />
+
+      {/* Modal Edición Rápida de Evaluación Universitaria desde Calendario */}
+      <UniversityEvaluationModal
+        visible={Boolean(editingUniversityEval)}
+        courses={allUniversityCourses}
+        evaluation={editingUniversityEval}
+        defaultCourseId={editingUniversityEval?.courseId ?? null}
+        defaultDateKey={selectedDateKey}
+        onClose={() => setEditingUniversityEval(null)}
+        onSave={handleSaveUniversityEvalModal}
+        onDelete={(evalId) => {
+          deleteEvaluation(evalId);
+          setEditingUniversityEval(null);
+          showToast('Evaluación eliminada');
+        }}
       />
 
       {/* Toast flotante de confirmación */}
@@ -955,6 +1252,15 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 13,
     ...typography.bodySemiBold,
+  },
+  dayPreviewTitleWrap: {
+    flex: 1,
+    minWidth: 0,
+    gap: 1,
+  },
+  dayPreviewCourseSub: {
+    fontSize: 10.5,
+    fontWeight: '600',
   },
   dayPreviewTimePill: {
     paddingHorizontal: 8,

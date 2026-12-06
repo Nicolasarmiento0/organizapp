@@ -86,7 +86,7 @@ export default function NotesWorkspaceScreen() {
   const isDesktop = width >= 860;
   const router = useRouter();
   const pathname = usePathname();
-  const params = useLocalSearchParams<{ pageId?: string }>();
+  const params = useLocalSearchParams<{ pageId?: string; new?: string }>();
   const { theme, isDark } = useTheme();
   const { data: session } = authClient.useSession();
   const activeUserId = resolveActiveUserId(session?.user?.id);
@@ -147,6 +147,7 @@ export default function NotesWorkspaceScreen() {
   const toastTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const titleInputRef = useRef<TextInput>(null);
   const lastAppliedParamPageIdRef = useRef<string | null>(null);
+  const lastAppliedNewParamRef = useRef<string | null>(null);
 
   const isActivePagePinProtected = isNotePinLocked(activePage);
   const isActivePageLocked = Boolean(
@@ -219,6 +220,25 @@ export default function NotesWorkspaceScreen() {
       setActivePageId(targetId);
     }
   }, [params.pageId, pages, setActivePageId]);
+
+  // Navegación rápida por ?new=1 desde Widget / Atajo para crear nota al instante
+  useEffect(() => {
+    const rawNew = typeof params.new === 'string' ? params.new.trim() : '';
+    if (!rawNew || rawNew === '0' || rawNew === 'false') {
+      lastAppliedNewParamRef.current = null;
+      return;
+    }
+    if (lastAppliedNewParamRef.current === rawNew) {
+      return;
+    }
+    lastAppliedNewParamRef.current = rawNew;
+    createPage({ title: '', icon: 'FileText' });
+    router.replace('/(tabs)/notes');
+    const focusTimer = setTimeout(() => {
+      titleInputRef.current?.focus();
+    }, 140);
+    return () => clearTimeout(focusTimer);
+  }, [params.new, createPage, router]);
 
   useEffect(() => {
     if (activePage) {

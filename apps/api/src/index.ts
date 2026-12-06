@@ -49,6 +49,7 @@ import {
   buildUniversityPushMessage,
   evaluateUniversityReminderTrigger,
 } from './universityNotifications';
+import { registerWidgetRoutes } from './widgetRoutes';
 
 interface AppVariables {
   user: AuthenticatedUser;
@@ -74,7 +75,7 @@ app.use(
   '/api/*',
   cors({
     origin: '*',
-    allowHeaders: ['Content-Type', 'Authorization'],
+    allowHeaders: ['Content-Type', 'Authorization', 'X-Widget-Token'],
     allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
     maxAge: 86400,
   })
@@ -1762,6 +1763,12 @@ app.post('/api/university/push-action', async (c) => {
     action: 'complete',
     updatedAt: nextUpdatedAt,
   });
+});
+
+registerWidgetRoutes(app, {
+  requireAuth,
+  getAuthenticatedUser,
+  logEvent,
 });
 
 app.all('*', async (c) => {

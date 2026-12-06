@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type {
   NotePageRecord,
   TaskRecord,
+  UniversityCourseRecord,
+  UniversityEvaluationRecord,
   WorkBlockRecord,
 } from '@organiza/shared/schema';
 import {
@@ -59,16 +61,36 @@ function computeActiveDaysInMonth(
   year: number,
   month: number,
   allTasks: TaskRecord[],
+  universityEvaluations: UniversityEvaluationRecord[],
   todayKey: string,
   hasTodayBlocks: boolean
 ): Set<string> {
   const result = new Set<string>();
   const daysInMonth = new Date(year, month + 1, 0).getDate();
   const monthPrefix = `${year}-${String(month + 1).padStart(2, '0')}-`;
+  const monthStart = `${monthPrefix}01`;
+  const monthEnd = `${monthPrefix}${String(daysInMonth).padStart(2, '0')}`;
 
   for (const task of allTasks) {
-    if (task.dueDate && task.dueDate.startsWith(monthPrefix)) {
-      result.add(task.dueDate);
+    if (task.deletedAt) continue;
+    const effectiveDate = task.reminderAt
+      ? getTodayDateKey(new Date(task.reminderAt))
+      : task.dueDate;
+    if (effectiveDate && effectiveDate.startsWith(monthPrefix)) {
+      result.add(effectiveDate);
+    }
+  }
+
+  for (const ev of universityEvaluations) {
+    if (ev.deletedAt || ev.status === 'completed') continue;
+    const evEnd = ev.endDate >= ev.startDate ? ev.endDate : ev.startDate;
+    if (ev.startDate > monthEnd || evEnd < monthStart) continue;
+    const clampedStart = ev.startDate > monthStart ? ev.startDate : monthStart;
+    const clampedEnd = evEnd < monthEnd ? evEnd : monthEnd;
+    const startDay = Number(clampedStart.slice(8, 10)) || 1;
+    const endDay = Number(clampedEnd.slice(8, 10)) || daysInMonth;
+    for (let day = startDay; day <= endDay; day += 1) {
+      result.add(`${monthPrefix}${String(day).padStart(2, '0')}`);
     }
   }
 
@@ -114,12 +136,32 @@ export function useDashboardData(userId = '') {
   const [notes, setNotes] = useState<NotePageRecord[]>(() =>
     localStore.getNotePages()
   );
+  const [rawUniversityCourses, setRawUniversityCourses] = useState<
+    UniversityCourseRecord[]
+  >(() => localStore.getUniversityCourses(true));
+  const [rawUniversityEvaluations, setRawUniversityEvaluations] = useState<
+    UniversityEvaluationRecord[]
+  >(() => localStore.getUniversityEvaluations());
 
   const refreshDashboardCollections = useCallback(() => {
     setBlocksForSelectedDate(localStore.getWorkBlocksForDate(selectedDateKey));
     setAllWorkBlocks(localStore.getAllWorkBlocks());
     setNotes(localStore.getNotePages());
+    setRawUniversityCourses(localStore.getUniversityCourses(true));
+    setRawUniversityEvaluations(localStore.getUniversityEvaluations());
   }, [selectedDateKey]);
+
+  const universityCourses = useMemo(
+    () => rawUniversityCourses.filter((c) => !c.deletedAt && !c.isArchived),
+    [rawUniversityCourses]
+  );
+
+  const universityEvaluations = useMemo(() => {
+    const activeIds = new Set(universityCourses.map((c) => c.id));
+    return rawUniversityEvaluations.filter(
+      (ev) => !ev.deletedAt && activeIds.has(ev.courseId)
+    );
+  }, [rawUniversityEvaluations, universityCourses]);
 
   useEffect(() => {
     refreshDashboardCollections();
@@ -169,6 +211,7 @@ export function useDashboardData(userId = '') {
         calendarMonth.year,
         calendarMonth.month,
         tasks,
+        universityEvaluations,
         todayKey,
         blocksForSelectedDate.length > 0
       ),
@@ -176,6 +219,7 @@ export function useDashboardData(userId = '') {
       calendarMonth.year,
       calendarMonth.month,
       tasks,
+      universityEvaluations,
       todayKey,
       blocksForSelectedDate.length,
     ]
@@ -256,6 +300,8 @@ export function useDashboardData(userId = '') {
     blocksForSelectedDate,
     allWorkBlocks,
     tasks,
+    universityCourses,
+    universityEvaluations,
     habits: todayHabits,
     allEnrichedHabits: habits,
     badgesSummary,

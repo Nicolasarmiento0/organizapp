@@ -678,6 +678,14 @@ export const CalendarHeaderStrip: React.FC<CalendarHeaderStripProps> = ({
             </View>
             <View style={styles.legendItem}>
               <View
+                style={[styles.dot, { backgroundColor: CALENDAR_COLORS.universityAmber }]}
+              />
+              <Text style={[styles.legendLabel, { color: theme.textMuted }]}>
+                Universidad
+              </Text>
+            </View>
+            <View style={styles.legendItem}>
+              <View
                 style={[styles.dot, { backgroundColor: CALENDAR_COLORS.habitEmerald }]}
               />
               <Text style={[styles.legendLabel, { color: theme.textMuted }]}>
@@ -778,7 +786,10 @@ export const CalendarHeaderStrip: React.FC<CalendarHeaderStripProps> = ({
                       </Text>
                     </View>
 
-                    {dots.hasEvent || dots.hasReminder || dots.hasHabit ? (
+                    {dots.hasEvent ||
+                    dots.hasReminder ||
+                    dots.hasUniversity ||
+                    dots.hasHabit ? (
                       <View style={styles.dotsRow}>
                         {dots.hasEvent ? (
                           <View
@@ -793,6 +804,14 @@ export const CalendarHeaderStrip: React.FC<CalendarHeaderStripProps> = ({
                             style={[
                               styles.dot,
                               { backgroundColor: CALENDAR_COLORS.reminderCoral },
+                            ]}
+                          />
+                        ) : null}
+                        {dots.hasUniversity ? (
+                          <View
+                            style={[
+                              styles.dot,
+                              { backgroundColor: CALENDAR_COLORS.universityAmber },
                             ]}
                           />
                         ) : null}

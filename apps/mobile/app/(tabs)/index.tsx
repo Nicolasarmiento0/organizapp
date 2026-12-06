@@ -222,6 +222,8 @@ export default function DashboardBentoScreen() {
     blocksForSelectedDate,
     allWorkBlocks,
     tasks,
+    universityCourses,
+    universityEvaluations,
     habits,
     allEnrichedHabits,
     badgesSummary,
@@ -782,6 +784,8 @@ export default function DashboardBentoScreen() {
               activeDaysInMonth={activeDaysInMonth}
               allWorkBlocks={allWorkBlocks}
               tasks={tasks}
+              universityCourses={universityCourses}
+              universityEvaluations={universityEvaluations}
               onSelectDate={setSelectedDateKey}
               onPrevMonth={goToPrevMonth}
               onNextMonth={goToNextMonth}

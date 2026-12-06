@@ -20,6 +20,9 @@ export const CALENDAR_COLORS = {
   reminderCoral: '#FA6B6B',
   reminderCoralSoft: 'rgba(250, 107, 107, 0.14)',
   reminderCoralBorder: 'rgba(250, 107, 107, 0.32)',
+  universityAmber: '#D99B26',
+  universityAmberSoft: 'rgba(217, 155, 38, 0.15)',
+  universityAmberBorder: 'rgba(217, 155, 38, 0.36)',
   eventDotGray: '#8E95A3',
 } as const;
 

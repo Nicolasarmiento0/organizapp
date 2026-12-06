@@ -13,9 +13,11 @@ import {
   LogOut,
   Moon,
   RefreshCw,
+  Sparkles,
   Sun,
   X,
 } from '../icons';
+import { IphoneWidgetsModal } from '../../features/widgets/IphoneWidgetsModal';
 import { iconMetrics, radii, shadows, spacing, typography } from '../../theme/tokens';
 import { useTheme } from '../../theme/ThemeContext';
 import { LiquidGlassCard } from '../glass/LiquidGlassCard';
@@ -67,6 +69,7 @@ export const AccountSheet: React.FC<{
   const router = useRouter();
   const { data: session } = authClient.useSession();
   const [isSigningOut, setIsSigningOut] = useState(false);
+  const [widgetsModalVisible, setWidgetsModalVisible] = useState(false);
   const [syncState, setSyncState] = useState<SyncStatusSnapshot>({
     status: 'idle',
     lastSyncedAt: 0,
@@ -96,12 +99,13 @@ export const AccountSheet: React.FC<{
   };
 
   return (
-    <Modal
-      visible={visible}
-      transparent
-      animationType="fade"
-      onRequestClose={onClose}
-    >
+    <>
+      <Modal
+        visible={visible && !widgetsModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={onClose}
+      >
       <View
         style={[
           styles.backdrop,
@@ -259,6 +263,39 @@ export const AccountSheet: React.FC<{
             </>
           ) : null}
 
+          {/* Widgets iPhone (Scriptable + Atajos) */}
+          {user ? (
+            <Pressable
+              onPress={() => setWidgetsModalVisible(true)}
+              style={[
+                styles.themeToggleRow,
+                {
+                  backgroundColor: theme.accentPrimarySoft,
+                  borderColor: theme.accentPrimaryBorder,
+                },
+              ]}
+            >
+              <View style={styles.themeToggleLeft}>
+                <Sparkles
+                  size={16}
+                  color={theme.accentPrimaryLink}
+                  strokeWidth={1.9}
+                />
+                <Text style={[styles.themeToggleText, { color: theme.textPrimary }]}>
+                  Widgets iPhone (Scriptable & Atajos)
+                </Text>
+              </View>
+              <Text
+                style={[
+                  styles.themeToggleAction,
+                  { color: theme.accentPrimaryLink },
+                ]}
+              >
+                Configurar
+              </Text>
+            </Pressable>
+          ) : null}
+
           {/* Toggle rápido de tema */}
           <Pressable
             onPress={toggleTheme}
@@ -306,7 +343,13 @@ export const AccountSheet: React.FC<{
           ) : null}
         </LiquidGlassCard>
       </View>
-    </Modal>
+      </Modal>
+
+      <IphoneWidgetsModal
+        visible={widgetsModalVisible}
+        onClose={() => setWidgetsModalVisible(false)}
+      />
+    </>
   );
 };
 

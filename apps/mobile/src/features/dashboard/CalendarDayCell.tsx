@@ -223,6 +223,8 @@ export interface WeekDayLensPillProps {
   activityDots?: {
     hasEvent?: boolean;
     hasReminder?: boolean;
+    hasUniversity?: boolean;
+    hasUniversityDeadline?: boolean;
     hasHabit?: boolean;
   };
   pillWidth?: number;
@@ -390,6 +392,7 @@ export const WeekDayLensPill: React.FC<WeekDayLensPillProps> = React.memo(
           {activityDots &&
           (activityDots.hasEvent ||
             activityDots.hasReminder ||
+            activityDots.hasUniversity ||
             activityDots.hasHabit) ? (
             <View style={styles.weekDotsRow}>
               {activityDots.hasEvent ? (
@@ -410,6 +413,21 @@ export const WeekDayLensPill: React.FC<WeekDayLensPillProps> = React.memo(
                     styles.weekMultiDot,
                     {
                       backgroundColor: isSelected ? '#FFFFFF' : '#FA6B6B',
+                    },
+                  ]}
+                />
+              ) : null}
+              {activityDots.hasUniversity ? (
+                <View
+                  style={[
+                    styles.weekMultiDot,
+                    activityDots.hasUniversityDeadline && styles.weekDeadlineDot,
+                    {
+                      backgroundColor: isSelected
+                        ? '#FDE68A'
+                        : activityDots.hasUniversityDeadline
+                          ? '#D99B26'
+                          : '#D99B26',
                     },
                   ]}
                 />
@@ -568,6 +586,11 @@ const styles = StyleSheet.create({
     width: 4,
     height: 4,
     borderRadius: 2,
+  },
+  weekDeadlineDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
   },
 });
 

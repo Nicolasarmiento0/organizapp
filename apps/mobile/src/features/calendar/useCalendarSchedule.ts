@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Platform } from 'react-native';
 import type {
   HabitLogRecord,
   HabitRecord,
   ShiftTemplateRecord,
   TaskRecord,
+  UniversityCourseRecord,
+  UniversityEvaluationRecord,
+  UniversityEvaluationStatus,
   WorkBlockAlertMinutes,
   WorkBlockRecord,
   WorkBlockType,
@@ -19,8 +23,10 @@ import {
 import { triggerBackgroundSync } from '../../db/sync';
 import {
   cancelTaskReminderNotification,
+  cancelUniversityEvaluationNotifications,
   cancelWorkBlockNotification,
   scheduleTaskReminderNotification,
+  scheduleUniversityEvaluationNotifications,
   scheduleWorkBlockNotification,
 } from '../../services/notifications';
 import {
@@ -31,6 +37,12 @@ import {
   sortReminderTasks,
   type SnoozePreset,
 } from '../reminders';
+import {
+  UNIVERSITY_COURSE_COLORS,
+  diffDateKeys,
+  getEvaluationTemporalInfo,
+  type EvaluationTemporalInfo,
+} from '../university/universityUtils';
 import {
   computeHabitStreakStats,
   getDayOfWeekFromDateKey,
@@ -61,8 +73,21 @@ import {
 export interface DayActivityDots {
   hasEvent: boolean;
   hasReminder: boolean;
+  hasUniversity: boolean;
+  hasUniversityDeadline: boolean;
   hasHabit: boolean;
   isRestDay: boolean;
+}
+
+export interface CalendarUniversityEvaluationItem {
+  evaluation: UniversityEvaluationRecord;
+  course: UniversityCourseRecord;
+  accentColor: string;
+  isStartDay: boolean;
+  isEndDay: boolean;
+  isSingleDay: boolean;
+  daysRemaining: number;
+  temporalInfo: EvaluationTemporalInfo;
 }
 
 export interface AnchoredHabitItem {
@@ -275,6 +300,12 @@ export function useCalendarSchedule(
   const [shiftTemplates, setShiftTemplates] = useState<ShiftTemplateRecord[]>(() =>
     localStore.getShiftTemplates()
   );
+  const [rawUniversityCourses, setRawUniversityCourses] = useState<
+    UniversityCourseRecord[]
+  >(() => localStore.getUniversityCourses(true));
+  const [rawUniversityEvaluations, setRawUniversityEvaluations] = useState<
+    UniversityEvaluationRecord[]
+  >(() => localStore.getUniversityEvaluations());
 
   const refreshAll = useCallback(() => {
     setAllWorkBlocks(localStore.getAllWorkBlocks());
@@ -282,6 +313,8 @@ export function useCalendarSchedule(
     setAllHabits(localStore.getHabits());
     setAllHabitLogs(localStore.getAllHabitLogs());
     setShiftTemplates(localStore.getShiftTemplates());
+    setRawUniversityCourses(localStore.getUniversityCourses(true));
+    setRawUniversityEvaluations(localStore.getUniversityEvaluations());
   }, []);
 
   useEffect(() => {
@@ -372,6 +405,38 @@ export function useCalendarSchedule(
     };
   }, [allWorkBlocks, allTasks, allHabits]);
 
+  const activeUniversityCourses = useMemo(
+    () => rawUniversityCourses.filter((c) => !c.deletedAt && !c.isArchived),
+    [rawUniversityCourses]
+  );
+
+  const universityCourseById = useMemo(() => {
+    const map = new Map<string, UniversityCourseRecord>();
+    for (const c of activeUniversityCourses) {
+      map.set(c.id, c);
+    }
+    return map;
+  }, [activeUniversityCourses]);
+
+  const activeUniversityEvaluations = useMemo(
+    () =>
+      rawUniversityEvaluations.filter(
+        (ev) => !ev.deletedAt && universityCourseById.has(ev.courseId)
+      ),
+    [rawUniversityEvaluations, universityCourseById]
+  );
+
+  const pendingUniversityEvalRanges = useMemo(
+    () =>
+      activeUniversityEvaluations
+        .filter((ev) => ev.status !== 'completed')
+        .map((ev) => ({
+          startDate: ev.startDate,
+          endDate: ev.endDate >= ev.startDate ? ev.endDate : ev.startDate,
+        })),
+    [activeUniversityEvaluations]
+  );
+
   const getDayActivityDots = useCallback(
     (dateKey: string): DayActivityDots => {
       const dow = getDayOfWeekFromDateKey(dateKey);
@@ -382,6 +447,17 @@ export function useCalendarSchedule(
             entry.block.dateKey <= dateKey && entry.days.has(dow)
         );
       const hasReminder = reminderDates.has(dateKey);
+      let hasUniversity = false;
+      let hasUniversityDeadline = false;
+      for (const range of pendingUniversityEvalRanges) {
+        if (dateKey >= range.startDate && dateKey <= range.endDate) {
+          hasUniversity = true;
+          if (dateKey === range.endDate) {
+            hasUniversityDeadline = true;
+            break;
+          }
+        }
+      }
       const isRestDay = restDates.has(dateKey);
       const hasHabit =
         isRestDay ||
@@ -389,13 +465,21 @@ export function useCalendarSchedule(
           (h) =>
             !isHabitPausedOnDate(h, dateKey) && isHabitScheduledOnDate(h, dateKey)
         );
-      return { hasEvent, hasReminder, hasHabit, isRestDay };
+      return {
+        hasEvent,
+        hasReminder,
+        hasUniversity,
+        hasUniversityDeadline,
+        hasHabit,
+        isRestDay,
+      };
     },
     [
       exactEventDates,
       restDates,
       recurringBlocks,
       reminderDates,
+      pendingUniversityEvalRanges,
       scheduledHabitsWithSchedule,
     ]
   );
@@ -493,7 +577,55 @@ export function useCalendarSchedule(
     return set;
   }, [blocks]);
 
-  // Capa 2: Recordatorios proyectados en su hora exacta (excluyendo los ya convertidos en bloque hoy)
+  // Capa 2a: TODOS los recordatorios del día (con hora o solo fecha dueDate) como eventos del día
+  const allDayReminders = useMemo<TaskRecord[]>(() => {
+    const matching = allTasks.filter((t) => {
+      if (t.deletedAt) return false;
+      if (linkedTaskIdsOnDate.has(t.id)) return false;
+      return getTaskEffectiveDateKey(t) === selectedDateKey;
+    });
+    return sortReminderTasks(matching);
+  }, [allTasks, linkedTaskIdsOnDate, selectedDateKey]);
+
+  // Capa 2b: Evaluaciones de Universidad vigentes en selectedDateKey (rango inicio → fin, destacando cierre)
+  const allDayUniversityEvaluations = useMemo<
+    CalendarUniversityEvaluationItem[]
+  >(() => {
+    const items: CalendarUniversityEvaluationItem[] = [];
+    for (const ev of activeUniversityEvaluations) {
+      const effectiveEnd = ev.endDate >= ev.startDate ? ev.endDate : ev.startDate;
+      if (selectedDateKey < ev.startDate || selectedDateKey > effectiveEnd) {
+        continue;
+      }
+      const course = universityCourseById.get(ev.courseId);
+      if (!course) continue;
+      const colorToken =
+        UNIVERSITY_COURSE_COLORS[course.color] ?? UNIVERSITY_COURSE_COLORS.sand;
+      items.push({
+        evaluation: ev,
+        course,
+        accentColor: colorToken.swatch,
+        isStartDay: selectedDateKey === ev.startDate,
+        isEndDay: selectedDateKey === effectiveEnd,
+        isSingleDay: ev.startDate === effectiveEnd,
+        daysRemaining: diffDateKeys(effectiveEnd, selectedDateKey),
+        temporalInfo: getEvaluationTemporalInfo(ev, todayKey),
+      });
+    }
+
+    return items.sort((a, b) => {
+      const aDone = a.evaluation.status === 'completed';
+      const bDone = b.evaluation.status === 'completed';
+      if (aDone !== bDone) return aDone ? 1 : -1;
+      if (a.isEndDay !== b.isEndDay) return a.isEndDay ? -1 : 1;
+      if (a.daysRemaining !== b.daysRemaining) {
+        return a.daysRemaining - b.daysRemaining;
+      }
+      return a.evaluation.title.localeCompare(b.evaluation.title);
+    });
+  }, [activeUniversityEvaluations, universityCourseById, selectedDateKey, todayKey]);
+
+  // Capa 2c: Recordatorios proyectados en su hora exacta (excluyendo los ya convertidos en bloque hoy)
   const timedReminders = useMemo<TaskRecord[]>(() => {
     return allTasks
       .filter(
@@ -515,8 +647,6 @@ export function useCalendarSchedule(
         (t) =>
           !t.deletedAt &&
           !t.isCompleted &&
-          typeof t.reminderAt === 'number' &&
-          Number.isFinite(t.reminderAt) &&
           isTaskOverdue(t, nowMs, todayKey)
       )
       .sort((a, b) => (a.reminderAt ?? 0) - (b.reminderAt ?? 0));
@@ -927,6 +1057,57 @@ export function useCalendarSchedule(
   const snoozeReminder = useCallback(
     (taskId: string, preset: SnoozePreset) => {
       return snoozeReminderOfflineFirst(taskId, preset);
+    },
+    []
+  );
+
+  // --- Evaluaciones de Universidad desde el Calendario ---
+  const toggleUniversityEvaluationComplete = useCallback(
+    (evaluationId: string): UniversityEvaluationStatus | null => {
+      const existing = localStore.getUniversityEvaluationById(evaluationId);
+      if (!existing) return null;
+
+      const nextStatus: UniversityEvaluationStatus =
+        existing.status === 'completed' ? 'pending' : 'completed';
+      const now = nextMonotonicTimestamp(existing.updatedAt);
+      const updated: UniversityEvaluationRecord = {
+        ...existing,
+        status: nextStatus,
+        completedAt: nextStatus === 'completed' ? now : null,
+        isDirty: true,
+        updatedAt: now,
+      };
+
+      localStore.upsertUniversityEvaluation(updated);
+
+      if (Platform.OS !== 'web') {
+        const course = localStore.getUniversityCourseById(updated.courseId);
+        if (
+          nextStatus === 'completed' ||
+          !course ||
+          course.deletedAt ||
+          course.isArchived
+        ) {
+          void cancelUniversityEvaluationNotifications(updated.id);
+        } else {
+          void scheduleUniversityEvaluationNotifications({
+            evaluationId: updated.id,
+            courseName: course.name,
+            title: updated.title,
+            startDate: updated.startDate,
+            endDate: updated.endDate,
+            reminderEnabled: Boolean(updated.reminderEnabled),
+            reminderTime: updated.reminderTime || '09:00',
+            notifyLastDayEvening: Boolean(updated.notifyLastDayEvening),
+            isCompleted: false,
+          });
+        }
+      }
+
+      triggerCalendarHaptic(nextStatus === 'completed' ? 'success' : 'light');
+      notifyDatabaseChanged();
+      triggerBackgroundSync();
+      return nextStatus;
     },
     []
   );
@@ -1409,8 +1590,12 @@ export function useCalendarSchedule(
     goToToday,
     allWorkBlocks,
     allTasks,
+    allUniversityCourses: activeUniversityCourses,
+    allUniversityEvaluations: activeUniversityEvaluations,
     blocks,
     allDayBlocks,
+    allDayReminders,
+    allDayUniversityEvaluations,
     timedBlocks,
     timedReminders,
     overdueReminders,
@@ -1427,6 +1612,7 @@ export function useCalendarSchedule(
     updateWorkBlock,
     removeWorkBlock,
     toggleReminderComplete,
+    toggleUniversityEvaluationComplete,
     rescheduleReminderToSlot,
     scheduleUnscheduledTaskToSlot,
     bringOverdueReminderToNow,

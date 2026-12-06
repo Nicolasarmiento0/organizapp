@@ -25,7 +25,11 @@ import Animated, {
   withSequence,
   withTiming,
 } from 'react-native-reanimated';
-import type { TaskRecord, WorkBlockRecord } from '@organiza/shared/schema';
+import type {
+  TaskRecord,
+  UniversityEvaluationRecord,
+  WorkBlockRecord,
+} from '@organiza/shared/schema';
 import {
   AlarmSleep,
   Bell,
@@ -34,6 +38,7 @@ import {
   Circle,
   Flag,
   Flame,
+  GraduationCap,
   MapPin,
   Minus,
   Plus,
@@ -44,6 +49,10 @@ import { iconMetrics, radii, spacing, typography } from '../../theme/tokens';
 import { useTheme } from '../../theme/ThemeContext';
 import { resolveHabitIcon } from '../habits/habitIcons';
 import { formatReminderClock } from '../reminders';
+import {
+  formatShortDateEs as formatUniShortDateEs,
+  resolveCoursePalette,
+} from '../university/universityUtils';
 import {
   BLOCK_TYPE_META,
   CALENDAR_COLORS,
@@ -57,6 +66,7 @@ import {
 } from './calendarUtils';
 import type {
   AnchoredHabitItem,
+  CalendarUniversityEvaluationItem,
   EnrichedWorkBlock,
   LiveNextUpInfo,
 } from './useCalendarSchedule';
@@ -123,6 +133,8 @@ export interface TimelineCanvasProps {
   nowMinutes: number;
   liveNextUp: LiveNextUpInfo;
   allDayBlocks: EnrichedWorkBlock[];
+  allDayReminders?: TaskRecord[];
+  allDayUniversityEvaluations?: CalendarUniversityEvaluationItem[];
   timedBlocks: EnrichedWorkBlock[];
   timedReminders: TaskRecord[];
   overdueReminders: TaskRecord[];
@@ -134,6 +146,9 @@ export interface TimelineCanvasProps {
   onResizeBlock: (blockId: string, newEndTime: string) => void;
   onLongPressEmptySlot: (startMinutes: number) => void;
   onToggleReminderComplete: (taskId: string) => void;
+  onPressReminder?: (task: TaskRecord) => void;
+  onPressUniversityEvaluation?: (evaluation: UniversityEvaluationRecord) => void;
+  onToggleUniversityEvaluationComplete?: (evaluationId: string) => void;
   onMoveReminder: (taskId: string, newStartMinutes: number) => void;
   onBringOverdueToNow: (taskId: string) => void;
   onOpenSnooze: (task: TaskRecord) => void;
@@ -794,6 +809,8 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
       nowMinutes,
       liveNextUp,
       allDayBlocks,
+      allDayReminders = [],
+      allDayUniversityEvaluations = [],
       timedBlocks,
       timedReminders,
       overdueReminders,
@@ -805,6 +822,9 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
       onResizeBlock,
       onLongPressEmptySlot,
       onToggleReminderComplete,
+      onPressReminder,
+      onPressUniversityEvaluation,
+      onToggleUniversityEvaluationComplete,
       onMoveReminder,
       onBringOverdueToNow,
       onOpenSnooze,
@@ -812,7 +832,7 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
     },
     ref
   ) => {
-    const { theme } = useTheme();
+    const { theme, isDark } = useTheme();
     const isTouchWeb = useIsTouchWeb();
     const scrollViewRef = useRef<ScrollView>(null);
     const viewportRef = useRef<View>(null);
@@ -1392,17 +1412,225 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
           </View>
         </LiquidGlassCard>
 
-        {/* Franja Eventos Todo el Día */}
-        {allDayBlocks.length > 0 ? (
+        {/* Franja Eventos del Día (Universidad + Recordatorios + Bloques Todo el Día) */}
+        {allDayUniversityEvaluations.length > 0 ||
+        allDayReminders.length > 0 ||
+        allDayBlocks.length > 0 ? (
           <View style={styles.allDayStrip}>
             <Text style={[styles.allDayLabel, { color: theme.textMuted }]}>
-              TODO EL DÍA
+              EVENTOS DEL DÍA ·{' '}
+              {allDayUniversityEvaluations.length +
+                allDayReminders.length +
+                allDayBlocks.length}
             </Text>
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={styles.allDayPillsRow}
             >
+              {allDayUniversityEvaluations.map((item) => {
+                const { evaluation, course, isEndDay } = item;
+                const isDone = evaluation.status === 'completed';
+                const pal = resolveCoursePalette(course.color, isDark);
+                const deadlineLabel = isDone
+                  ? 'Realizada'
+                  : isEndDay
+                    ? selectedDateKey === todayKey
+                      ? 'Cierra hoy'
+                      : 'Cierre'
+                    : `Hasta ${formatUniShortDateEs(
+                        evaluation.endDate >= evaluation.startDate
+                          ? evaluation.endDate
+                          : evaluation.startDate
+                      )}`;
+
+                return (
+                  <Pressable
+                    key={`uni-${evaluation.id}`}
+                    onPress={() => onPressUniversityEvaluation?.(evaluation)}
+                    style={[
+                      styles.allDayPill,
+                      {
+                        backgroundColor: isDone
+                          ? theme.cardMuted
+                          : pal.pillBg,
+                        borderColor: isDone
+                          ? theme.glassBorder
+                          : isEndDay
+                            ? CALENDAR_COLORS.coral
+                            : hexWithAlpha(pal.swatch, 0.45),
+                        borderWidth: isEndDay && !isDone ? 1.5 : 1,
+                        opacity: isDone ? 0.72 : 1,
+                      },
+                    ]}
+                  >
+                    <Pressable
+                      onPress={(e) => {
+                        e.stopPropagation();
+                        onToggleUniversityEvaluationComplete?.(evaluation.id);
+                      }}
+                      hitSlop={6}
+                      style={styles.allDayCheckHit}
+                    >
+                      {isDone ? (
+                        <View
+                          style={[
+                            styles.allDayCheckedCircle,
+                            { backgroundColor: CALENDAR_COLORS.habitEmerald },
+                          ]}
+                        >
+                          <Check size={9} color="#FFFFFF" strokeWidth={2.6} />
+                        </View>
+                      ) : (
+                        <GraduationCap
+                          size={13}
+                          color={isEndDay ? CALENDAR_COLORS.coral : pal.swatch}
+                          strokeWidth={2}
+                        />
+                      )}
+                    </Pressable>
+
+                    <Text
+                      style={[
+                        styles.allDayTitle,
+                        { color: isDone ? theme.textMuted : pal.pillText },
+                        isDone && { textDecorationLine: 'line-through' },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {course.name}: {evaluation.title}
+                    </Text>
+
+                    <View
+                      style={[
+                        styles.allDayMetaBadge,
+                        {
+                          backgroundColor: isDone
+                            ? theme.pillBg
+                            : isEndDay
+                              ? CALENDAR_COLORS.coral
+                              : hexWithAlpha(pal.swatch, isDark ? 0.3 : 0.16),
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.allDayMetaText,
+                          {
+                            color: isDone
+                              ? theme.textMuted
+                              : isEndDay
+                                ? '#FFFFFF'
+                                : pal.pillText,
+                          },
+                        ]}
+                      >
+                        {deadlineLabel}
+                      </Text>
+                    </View>
+                  </Pressable>
+                );
+              })}
+
+              {allDayReminders.map((task) => {
+                const isDone = Boolean(task.isCompleted);
+                const clockLabel = formatReminderClock(task.reminderAt);
+                const accent =
+                  task.priority === 3 || task.isFlagged
+                    ? CALENDAR_COLORS.reminderCoral
+                    : '#0EA5E9';
+
+                return (
+                  <Pressable
+                    key={`rem-day-${task.id}`}
+                    onPress={() => {
+                      if (onPressReminder) {
+                        onPressReminder(task);
+                      } else {
+                        triggerCalendarHaptic('success');
+                        onToggleReminderComplete(task.id);
+                      }
+                    }}
+                    style={[
+                      styles.allDayPill,
+                      {
+                        backgroundColor: isDone
+                          ? theme.cardMuted
+                          : hexWithAlpha(accent, isDark ? 0.2 : 0.12),
+                        borderColor: isDone
+                          ? theme.glassBorder
+                          : hexWithAlpha(accent, 0.36),
+                        opacity: isDone ? 0.72 : 1,
+                      },
+                    ]}
+                  >
+                    <Pressable
+                      onPress={(e) => {
+                        e.stopPropagation();
+                        triggerCalendarHaptic('success');
+                        onToggleReminderComplete(task.id);
+                      }}
+                      hitSlop={6}
+                      style={styles.allDayCheckHit}
+                    >
+                      {isDone ? (
+                        <View
+                          style={[
+                            styles.allDayCheckedCircle,
+                            { backgroundColor: CALENDAR_COLORS.habitEmerald },
+                          ]}
+                        >
+                          <Check size={9} color="#FFFFFF" strokeWidth={2.6} />
+                        </View>
+                      ) : (
+                        <Circle size={13} color={accent} strokeWidth={2.2} />
+                      )}
+                    </Pressable>
+
+                    {task.isFlagged && !isDone ? (
+                      <Flag size={10} color={CALENDAR_COLORS.coral} strokeWidth={2} />
+                    ) : null}
+
+                    <Text
+                      style={[
+                        styles.allDayTitle,
+                        { color: isDone ? theme.textMuted : theme.textPrimary },
+                        isDone && { textDecorationLine: 'line-through' },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {task.title}
+                    </Text>
+
+                    <View
+                      style={[
+                        styles.allDayMetaBadge,
+                        {
+                          backgroundColor: isDone
+                            ? theme.pillBg
+                            : hexWithAlpha(accent, isDark ? 0.28 : 0.16),
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.allDayMetaText,
+                          {
+                            color: isDone
+                              ? theme.textMuted
+                              : isDark
+                                ? theme.textPrimary
+                                : accent,
+                          },
+                        ]}
+                      >
+                        {clockLabel ?? 'Todo el día'}
+                      </Text>
+                    </View>
+                  </Pressable>
+                );
+              })}
+
               {allDayBlocks.map((b) => (
                 <Pressable
                   key={b.id}
@@ -1486,7 +1714,7 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
                     { color: CALENDAR_COLORS.reminderCoral },
                   ]}
                 >
-                  {formatReminderClock(task.reminderAt) ?? ''}
+                  {formatReminderClock(task.reminderAt) ?? 'Sin hora'}
                 </Text>
                 <Pressable
                   onPress={() => onBringOverdueToNow(task.id)}
@@ -1601,27 +1829,38 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   allDayStrip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
+    flexDirection: 'column',
+    gap: 5,
     paddingHorizontal: 2,
   },
   allDayLabel: {
-    fontSize: 9,
+    fontSize: 9.5,
     fontWeight: '800',
     letterSpacing: 0.7,
   },
   allDayPillsRow: {
     gap: 6,
+    paddingRight: 8,
   },
   allDayPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    paddingHorizontal: 10,
+    paddingHorizontal: 9,
     paddingVertical: 5,
     borderRadius: radii.pill,
     borderWidth: 1,
+  },
+  allDayCheckHit: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  allDayCheckedCircle: {
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   allDayDot: {
     width: 6,
@@ -1631,7 +1870,17 @@ const styles = StyleSheet.create({
   allDayTitle: {
     fontSize: 12,
     fontWeight: '600',
-    maxWidth: 180,
+    maxWidth: 190,
+  },
+  allDayMetaBadge: {
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
+    borderRadius: radii.pill,
+  },
+  allDayMetaText: {
+    fontSize: 9.5,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
   },
   overdueCard: {
     borderRadius: radii.md,

@@ -309,6 +309,33 @@ export const pushSubscriptions = sqliteTable(
 
 /**
  * ============================================================================
+ * 5b2. TOKENS DE LARGA DURACIÓN PARA WIDGETS iPHONE (Scriptable + Atajos iOS)
+ * ============================================================================
+ */
+export const widgetTokens = sqliteTable(
+  'widget_tokens',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    name: text('name').notNull().default('iPhone Widgets'),
+    tokenHash: text('token_hash').notNull().unique(),
+    tokenPrefix: text('token_prefix').notNull(),
+    scopes: text('scopes')
+      .notNull()
+      .default('calendar:read,habits:write,notes:write'),
+    lastUsedAt: integer('last_used_at'),
+    revokedAt: integer('revoked_at'),
+    createdAt: integer('created_at').notNull(),
+  },
+  (table) => [
+    index('idx_widget_tokens_user_revoked').on(table.userId, table.revokedAt),
+  ]
+);
+
+/**
+ * ============================================================================
  * 5c. BLOQUE UNIVERSIDAD ESTILO NOTION (Ramos & Evaluaciones con Aviso Diario)
  * ============================================================================
  */
@@ -409,6 +436,9 @@ export type NewTaskRecord = typeof tasks.$inferInsert;
 
 export type PushSubscriptionRecord = typeof pushSubscriptions.$inferSelect;
 export type NewPushSubscriptionRecord = typeof pushSubscriptions.$inferInsert;
+
+export type WidgetTokenRecord = typeof widgetTokens.$inferSelect;
+export type NewWidgetTokenRecord = typeof widgetTokens.$inferInsert;
 
 export type HabitRecord = typeof habits.$inferSelect;
 export type NewHabitRecord = typeof habits.$inferInsert;

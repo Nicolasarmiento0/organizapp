@@ -8,17 +8,24 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
-import type { TaskRecord, WorkBlockRecord } from '@organiza/shared/schema';
+import type {
+  TaskRecord,
+  UniversityCourseRecord,
+  UniversityEvaluationRecord,
+  WorkBlockRecord,
+} from '@organiza/shared/schema';
 import {
   ArrowRight,
   Calendar,
   ChevronLeft,
   ChevronRight,
+  GraduationCap,
 } from '../../components/icons';
 import { radii, spacing, typography } from '../../theme/tokens';
 import { useTheme } from '../../theme/ThemeContext';
 import { LiquidGlassCard } from '../../components/glass/LiquidGlassCard';
 import { getTaskEffectiveDateKey } from '../reminders/reminderUtils';
+import { UNIVERSITY_COURSE_COLORS } from '../university/universityUtils';
 import {
   CALENDAR_COLORS,
   MONTH_SHORT_ES,
@@ -81,6 +88,10 @@ interface CellSecondaryItem {
   id: string;
   title: string;
   color: string;
+  kind: 'block' | 'reminder' | 'university';
+  isDeadline?: boolean;
+  isCompleted?: boolean;
+  priorityRank: number;
 }
 
 function buildMonthGrid42(year: number, month: number): MonthCellItem[] {
@@ -200,6 +211,8 @@ export interface MiniCalendarBentoProps {
   activeDaysInMonth?: Set<string>;
   allWorkBlocks?: WorkBlockRecord[];
   tasks?: TaskRecord[];
+  universityCourses?: UniversityCourseRecord[];
+  universityEvaluations?: UniversityEvaluationRecord[];
   onSelectDate: (dateKey: string) => void;
   onPrevMonth: () => void;
   onNextMonth: () => void;
@@ -216,6 +229,8 @@ export const MiniCalendarBento: React.FC<MiniCalendarBentoProps> = ({
   todayKey,
   allWorkBlocks = [],
   tasks = [],
+  universityCourses = [],
+  universityEvaluations = [],
   onSelectDate,
   onPrevMonth,
   onNextMonth,
@@ -244,6 +259,15 @@ export const MiniCalendarBento: React.FC<MiniCalendarBentoProps> = ({
     const bMap = new Map<string, WorkBlockRecord[]>();
     const secMap = new Map<string, CellSecondaryItem[]>();
     const linkedTaskKeys = new Set<string>();
+    const gridFirstKey = cells[0]?.dateKey ?? '';
+    const gridLastKey = cells[cells.length - 1]?.dateKey ?? '';
+
+    const activeCourseMap = new Map<string, UniversityCourseRecord>();
+    for (const course of universityCourses) {
+      if (!course.deletedAt && !course.isArchived) {
+        activeCourseMap.set(course.id, course);
+      }
+    }
 
     for (const blk of allWorkBlocks) {
       if (blk.deletedAt) continue;
@@ -264,8 +288,46 @@ export const MiniCalendarBento: React.FC<MiniCalendarBentoProps> = ({
             (blk.blockType === 'meeting'
               ? '#F59E0B'
               : CALENDAR_COLORS.coral),
+          kind: 'block',
+          priorityRank: 25,
         });
         secMap.set(blk.dateKey, secList);
+      }
+    }
+
+    // Evaluaciones universitarias proyectadas en todo su rango (destacando el día de cierre)
+    for (const ev of universityEvaluations) {
+      if (ev.deletedAt) continue;
+      const course = activeCourseMap.get(ev.courseId);
+      if (universityCourses.length > 0 && !course) continue;
+      const effectiveEnd = ev.endDate >= ev.startDate ? ev.endDate : ev.startDate;
+      if (
+        gridFirstKey &&
+        gridLastKey &&
+        (ev.startDate > gridLastKey || effectiveEnd < gridFirstKey)
+      ) {
+        continue;
+      }
+
+      const courseColor =
+        UNIVERSITY_COURSE_COLORS[course?.color ?? 'sand']?.swatch ??
+        CALENDAR_COLORS.universityAmber;
+      const isCompleted = ev.status === 'completed';
+
+      for (const cell of cells) {
+        if (cell.dateKey < ev.startDate || cell.dateKey > effectiveEnd) continue;
+        const isDeadline = cell.dateKey === effectiveEnd && !isCompleted;
+        const secList = secMap.get(cell.dateKey) ?? [];
+        secList.push({
+          id: `uni-${ev.id}-${cell.dateKey}`,
+          title: ev.title,
+          color: courseColor,
+          kind: 'university',
+          isDeadline,
+          isCompleted,
+          priorityRank: isCompleted ? 50 : isDeadline ? 0 : 15,
+        });
+        secMap.set(cell.dateKey, secList);
       }
     }
 
@@ -275,19 +337,23 @@ export const MiniCalendarBento: React.FC<MiniCalendarBentoProps> = ({
       if (!effectiveKey) continue;
       if (linkedTaskKeys.has(`${effectiveKey}:${t.id}`)) continue;
       const secList = secMap.get(effectiveKey) ?? [];
+      const isUrgent = t.priority === 3 || Boolean(t.isFlagged);
       secList.push({
         id: `task-${t.id}`,
         title: t.title,
-        color:
-          t.priority === 3 || t.isFlagged
-            ? CALENDAR_COLORS.coral
-            : '#0EA5E9',
+        color: isUrgent ? CALENDAR_COLORS.coral : '#0EA5E9',
+        kind: 'reminder',
+        priorityRank: isUrgent ? 10 : 20,
       });
       secMap.set(effectiveKey, secList);
     }
 
+    for (const list of secMap.values()) {
+      list.sort((a, b) => a.priorityRank - b.priorityRank);
+    }
+
     return { blocksByDate: bMap, secondaryByDate: secMap };
-  }, [allWorkBlocks, tasks]);
+  }, [allWorkBlocks, cells, tasks, universityCourses, universityEvaluations]);
 
   return (
     <LiquidGlassCard
@@ -476,28 +542,60 @@ export const MiniCalendarBento: React.FC<MiniCalendarBentoProps> = ({
                             {
                               backgroundColor: hexWithAlpha(
                                 ev.color,
-                                isDark ? 0.24 : 0.14
+                                isDark
+                                  ? ev.isDeadline
+                                    ? 0.32
+                                    : 0.24
+                                  : ev.isDeadline
+                                    ? 0.22
+                                    : 0.14
                               ),
                             },
+                            ev.isDeadline && {
+                              borderWidth: 1,
+                              borderColor: CALENDAR_COLORS.coral,
+                            },
+                            ev.isCompleted && { opacity: 0.55 },
                           ]}
                         >
-                          <View
-                            style={[
-                              styles.secondaryDot,
-                              { backgroundColor: ev.color },
-                            ]}
-                          />
+                          {ev.kind === 'university' ? (
+                            <GraduationCap
+                              size={8.5}
+                              color={
+                                ev.isDeadline ? CALENDAR_COLORS.coral : ev.color
+                              }
+                              strokeWidth={2.2}
+                            />
+                          ) : (
+                            <View
+                              style={[
+                                styles.secondaryDot,
+                                { backgroundColor: ev.color },
+                              ]}
+                            />
+                          )}
                           <Text
                             style={[
                               styles.secondaryText,
                               {
                                 color: isDark ? theme.textPrimary : ev.color,
                               },
+                              ev.isCompleted && {
+                                textDecorationLine: 'line-through',
+                              },
                             ]}
                             numberOfLines={1}
                           >
                             {ev.title}
                           </Text>
+                          {ev.isDeadline ? (
+                            <View
+                              style={[
+                                styles.deadlinePulseDot,
+                                { backgroundColor: CALENDAR_COLORS.coral },
+                              ]}
+                            />
+                          ) : null}
                         </View>
                       ))}
                       {secItems.length > 2 ? (
@@ -720,6 +818,11 @@ const styles = StyleSheet.create({
     width: 4,
     height: 4,
     borderRadius: 2,
+  },
+  deadlinePulseDot: {
+    width: 4.5,
+    height: 4.5,
+    borderRadius: 2.25,
   },
   secondaryText: {
     flex: 1,
