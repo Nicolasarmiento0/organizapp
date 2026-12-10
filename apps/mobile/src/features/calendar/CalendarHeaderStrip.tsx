@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -264,11 +265,31 @@ export const CalendarHeaderStrip: React.FC<CalendarHeaderStripProps> = ({
     }, 30);
   };
 
-  // Gesto deslizar hacia abajo sobre el encabezado para desplegar / colapsar el mes
+  // Dos instancias independientes de Gesture.Pan (nunca compartir un mismo Gesture
+  // entre dos GestureDetector, pues al desmontar uno elimina el handlerTag del otro).
+  // En Web los botones de modo y el tirador funcionan con click/tap directo sin RNGH Pan.
   const headerPullGesture = useMemo(
     () =>
       Gesture.Pan()
-        .enabled(showDayControls)
+        .enabled(Platform.OS !== 'web' && showDayControls)
+        .activeOffsetY([-12, 12])
+        .failOffsetX([-20, 20])
+        .onEnd((e) => {
+          if (e.translationY > 24 || e.velocityY > 260) {
+            runOnJS(triggerCalendarHaptic)('light');
+            runOnJS(onToggleMonthExpanded)(true);
+          } else if (e.translationY < -24 || e.velocityY < -260) {
+            runOnJS(triggerCalendarHaptic)('light');
+            runOnJS(onToggleMonthExpanded)(false);
+          }
+        }),
+    [onToggleMonthExpanded, showDayControls]
+  );
+
+  const grabberPullGesture = useMemo(
+    () =>
+      Gesture.Pan()
+        .enabled(Platform.OS !== 'web' && showDayControls)
         .activeOffsetY([-12, 12])
         .failOffsetX([-20, 20])
         .onEnd((e) => {
@@ -511,6 +532,48 @@ export const CalendarHeaderStrip: React.FC<CalendarHeaderStripProps> = ({
     </>
   );
 
+  const topSectionNode = (
+    <View style={styles.topSection}>
+      {isCompactBar ? (
+        <>
+          <View style={styles.topRow}>
+            {titleNode}
+            {viewModeBar}
+          </View>
+          <View style={styles.actionsRowCompact}>{actionButtons}</View>
+        </>
+      ) : (
+        <View style={styles.topRow}>
+          {titleNode}
+          <View style={styles.actionsRow}>
+            {viewModeBar}
+            {actionButtons}
+          </View>
+        </View>
+      )}
+    </View>
+  );
+
+  const grabberNode = (
+    <Pressable
+      onPress={() => {
+        triggerCalendarHaptic('light');
+        onToggleMonthExpanded();
+      }}
+      style={styles.grabberHitArea}
+      accessibilityLabel={
+        isMonthExpanded ? 'Colapsar mes' : 'Desplegar mes completo'
+      }
+    >
+      <View
+        style={[
+          styles.grabberBar,
+          { backgroundColor: theme.glassBorderStrong },
+        ]}
+      />
+    </Pressable>
+  );
+
   return (
     <LiquidGlassCard
       variant="glass"
@@ -522,28 +585,14 @@ export const CalendarHeaderStrip: React.FC<CalendarHeaderStripProps> = ({
         !showDayControls && styles.cardContentCompact,
       ]}
     >
-      {/* Zona superior con gesto de arrastre vertical */}
-      <GestureDetector gesture={headerPullGesture}>
-        <View style={styles.topSection}>
-          {isCompactBar ? (
-            <>
-              <View style={styles.topRow}>
-                {titleNode}
-                {viewModeBar}
-              </View>
-              <View style={styles.actionsRowCompact}>{actionButtons}</View>
-            </>
-          ) : (
-            <View style={styles.topRow}>
-              {titleNode}
-              <View style={styles.actionsRow}>
-                {viewModeBar}
-                {actionButtons}
-              </View>
-            </View>
-          )}
-        </View>
-      </GestureDetector>
+      {/* Zona superior con gesto de arrastre vertical en nativo */}
+      {Platform.OS === 'web' ? (
+        topSectionNode
+      ) : (
+        <GestureDetector gesture={headerPullGesture}>
+          {topSectionNode}
+        </GestureDetector>
+      )}
 
       {/* Barra Deslizable Horizontal con 7 días al centro (WeekDayLensPill animado) */}
       {showRibbon ? (
@@ -799,14 +848,33 @@ export const CalendarHeaderStrip: React.FC<CalendarHeaderStripProps> = ({
                               ? '#FFFFFF'
                               : cell.isToday
                                 ? theme.accentPrimary
-                                : cell.inCurrentMonth
-                                  ? theme.textPrimary
-                                  : theme.textMuted,
+                                : dots.isHoliday && cell.inCurrentMonth
+                                  ? '#EF4444'
+                                  : cell.inCurrentMonth
+                                    ? theme.textPrimary
+                                    : theme.textMuted,
                           },
                         ]}
                       >
                         {cell.dayNumber}
                       </Text>
+                      {dots.shiftInitial ? (
+                        <View
+                          pointerEvents="none"
+                          style={[
+                            styles.monthShiftBadge,
+                            {
+                              backgroundColor: isSelected
+                                ? 'rgba(255,255,255,0.28)'
+                                : dots.shiftColor || CALENDAR_COLORS.shiftPurple,
+                            },
+                          ]}
+                        >
+                          <Text style={styles.monthShiftBadgeText}>
+                            {dots.shiftInitial}
+                          </Text>
+                        </View>
+                      ) : null}
                     </View>
 
                     {dots.hasEvent ||
@@ -859,25 +927,13 @@ export const CalendarHeaderStrip: React.FC<CalendarHeaderStripProps> = ({
       </Animated.View>
 
       {/* Tirador táctil para deslizar / alternar vista mensual */}
-      <GestureDetector gesture={headerPullGesture}>
-        <Pressable
-          onPress={() => {
-            triggerCalendarHaptic('light');
-            onToggleMonthExpanded();
-          }}
-          style={styles.grabberHitArea}
-          accessibilityLabel={
-            isMonthExpanded ? 'Colapsar mes' : 'Desplegar mes completo'
-          }
-        >
-          <View
-            style={[
-              styles.grabberBar,
-              { backgroundColor: theme.glassBorderStrong },
-            ]}
-          />
-        </Pressable>
-      </GestureDetector>
+      {Platform.OS === 'web' ? (
+        grabberNode
+      ) : (
+        <GestureDetector gesture={grabberPullGesture}>
+          {grabberNode}
+        </GestureDetector>
+      )}
         </>
       ) : null}
     </LiquidGlassCard>
@@ -1127,6 +1183,24 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
+    position: 'relative',
+  },
+  monthShiftBadge: {
+    position: 'absolute',
+    top: -3,
+    right: -4,
+    minWidth: 12,
+    height: 12,
+    paddingHorizontal: 2,
+    borderRadius: 4,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  monthShiftBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 7.5,
+    fontWeight: '800',
+    lineHeight: 9,
   },
   monthDayNumber: {
     fontSize: 12,

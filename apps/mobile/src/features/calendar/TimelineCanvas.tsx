@@ -30,6 +30,12 @@ import type {
   UniversityEvaluationRecord,
   WorkBlockRecord,
 } from '@organiza/shared/schema';
+import type { ChileHoliday } from '@organiza/shared/chileHolidays';
+import {
+  countInclusiveDateSpanDays,
+  isMultiDayWorkBlock,
+  resolveEffectiveEndDateKey,
+} from '@organiza/shared/shiftInitials';
 import {
   AlarmSleep,
   Bell,
@@ -132,6 +138,7 @@ export interface TimelineCanvasProps {
   todayKey: string;
   nowMinutes: number;
   liveNextUp: LiveNextUpInfo;
+  holiday?: ChileHoliday | null;
   allDayBlocks: EnrichedWorkBlock[];
   allDayReminders?: TaskRecord[];
   allDayUniversityEvaluations?: CalendarUniversityEvaluationItem[];
@@ -808,6 +815,7 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
       todayKey,
       nowMinutes,
       liveNextUp,
+      holiday = null,
       allDayBlocks,
       allDayReminders = [],
       allDayUniversityEvaluations = [],
@@ -1412,14 +1420,16 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
           </View>
         </LiquidGlassCard>
 
-        {/* Franja Eventos del Día (Universidad + Recordatorios + Bloques Todo el Día) */}
-        {allDayUniversityEvaluations.length > 0 ||
+        {/* Franja Eventos del Día (Feriado Chile + Universidad + Recordatorios + Bloques Todo el Día) */}
+        {holiday ||
+        allDayUniversityEvaluations.length > 0 ||
         allDayReminders.length > 0 ||
         allDayBlocks.length > 0 ? (
           <View style={styles.allDayStrip}>
             <Text style={[styles.allDayLabel, { color: theme.textMuted }]}>
               EVENTOS DEL DÍA ·{' '}
-              {allDayUniversityEvaluations.length +
+              {(holiday ? 1 : 0) +
+                allDayUniversityEvaluations.length +
                 allDayReminders.length +
                 allDayBlocks.length}
             </Text>
@@ -1428,6 +1438,63 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={styles.allDayPillsRow}
             >
+              {holiday ? (
+                <View
+                  style={[
+                    styles.allDayPill,
+                    {
+                      backgroundColor: isDark
+                        ? 'rgba(239, 68, 68, 0.22)'
+                        : 'rgba(239, 68, 68, 0.12)',
+                      borderColor: isDark
+                        ? 'rgba(248, 113, 113, 0.5)'
+                        : 'rgba(220, 38, 38, 0.35)',
+                    },
+                  ]}
+                >
+                  <Flag
+                    size={12}
+                    color={isDark ? '#FDA4AF' : '#DC2626'}
+                    strokeWidth={2.2}
+                  />
+                  <Text
+                    style={[
+                      styles.allDayTitle,
+                      { color: isDark ? '#FECDD3' : '#B91C1C' },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {holiday.name}
+                  </Text>
+                  <View
+                    style={[
+                      styles.allDayMetaBadge,
+                      {
+                        backgroundColor: holiday.irrenunciable
+                          ? '#DC2626'
+                          : isDark
+                            ? 'rgba(248, 113, 113, 0.26)'
+                            : 'rgba(220, 38, 38, 0.14)',
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.allDayMetaText,
+                        {
+                          color: holiday.irrenunciable
+                            ? '#FFFFFF'
+                            : isDark
+                              ? '#FECDD3'
+                              : '#B91C1C',
+                        },
+                      ]}
+                    >
+                      {holiday.irrenunciable ? 'Irrenunciable' : 'Feriado CL'}
+                    </Text>
+                  </View>
+                </View>
+              ) : null}
               {allDayUniversityEvaluations.map((item) => {
                 const { evaluation, course, isEndDay } = item;
                 const isDone = evaluation.status === 'completed';
@@ -1631,32 +1698,70 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
                 );
               })}
 
-              {allDayBlocks.map((b) => (
-                <Pressable
-                  key={b.id}
-                  onPress={() => onPressBlock(b)}
-                  style={[
-                    styles.allDayPill,
-                    {
-                      backgroundColor: hexWithAlpha(b.accentColor, 0.16),
-                      borderColor: hexWithAlpha(b.accentColor, 0.36),
-                    },
-                  ]}
-                >
-                  <View
+              {allDayBlocks.map((b) => {
+                const isMulti = isMultiDayWorkBlock(b);
+                const effEnd = resolveEffectiveEndDateKey(
+                  b.dateKey,
+                  b.endDateKey
+                );
+                const totalDays = isMulti
+                  ? countInclusiveDateSpanDays(b.dateKey, effEnd)
+                  : 1;
+                const dayIndex = isMulti
+                  ? countInclusiveDateSpanDays(b.dateKey, selectedDateKey)
+                  : 1;
+                return (
+                  <Pressable
+                    key={b.id}
+                    onPress={() => onPressBlock(b)}
                     style={[
-                      styles.allDayDot,
-                      { backgroundColor: b.accentColor },
+                      styles.allDayPill,
+                      {
+                        backgroundColor: hexWithAlpha(b.accentColor, 0.16),
+                        borderColor: hexWithAlpha(b.accentColor, 0.36),
+                      },
                     ]}
-                  />
-                  <Text
-                    style={[styles.allDayTitle, { color: theme.textPrimary }]}
-                    numberOfLines={1}
                   >
-                    {b.title}
-                  </Text>
-                </Pressable>
-              ))}
+                    <View
+                      style={[
+                        styles.allDayDot,
+                        { backgroundColor: b.accentColor },
+                      ]}
+                    />
+                    <Text
+                      style={[styles.allDayTitle, { color: theme.textPrimary }]}
+                      numberOfLines={1}
+                    >
+                      {b.title}
+                    </Text>
+                    {isMulti ? (
+                      <View
+                        style={[
+                          styles.allDayMetaBadge,
+                          {
+                            backgroundColor: hexWithAlpha(
+                              b.accentColor,
+                              isDark ? 0.3 : 0.18
+                            ),
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.allDayMetaText,
+                            {
+                              color: isDark ? theme.textPrimary : b.accentColor,
+                            },
+                          ]}
+                        >
+                          Día {dayIndex}/{totalDays} · Hasta{' '}
+                          {formatUniShortDateEs(effEnd)}
+                        </Text>
+                      </View>
+                    ) : null}
+                  </Pressable>
+                );
+              })}
             </ScrollView>
           </View>
         ) : null}

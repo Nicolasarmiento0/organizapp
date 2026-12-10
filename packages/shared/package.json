@@ -8,7 +8,10 @@
   "exports": {
     ".": "./src/index.ts",
     "./schema": "./src/schema.ts",
-    "./habitStreak": "./src/habitStreak.ts"
+    "./habitStreak": "./src/habitStreak.ts",
+    "./chileHolidays": "./src/chileHolidays.ts",
+    "./shiftInitials": "./src/shiftInitials.ts",
+    "./monthlyReports": "./src/monthlyReports.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

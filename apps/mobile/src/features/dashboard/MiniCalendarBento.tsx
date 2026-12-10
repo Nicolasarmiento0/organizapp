@@ -16,11 +16,17 @@ import type {
 } from '@organiza/shared/schema';
 import {
   ArrowRight,
-  Calendar,
   ChevronLeft,
   ChevronRight,
+  Flag,
   GraduationCap,
 } from '../../components/icons';
+import { getChileHolidaysMapForRange } from '@organiza/shared/chileHolidays';
+import {
+  cleanShiftDisplayLabel,
+  resolveEffectiveEndDateKey,
+  resolveShiftInitial,
+} from '@organiza/shared/shiftInitials';
 import { radii, spacing, typography } from '../../theme/tokens';
 import { useTheme } from '../../theme/ThemeContext';
 import { LiquidGlassCard } from '../../components/glass/LiquidGlassCard';
@@ -69,6 +75,7 @@ interface MonthCellItem {
 interface PrimarySpanInfo {
   key: string;
   label: string;
+  initial: string;
   color: string;
   kind: 'shift' | 'rest';
 }
@@ -76,8 +83,10 @@ interface PrimarySpanInfo {
 interface WeekSpanSegment {
   key: string;
   label: string;
+  initial: string;
   color: string;
-  kind: 'shift' | 'rest';
+  kind: 'shift' | 'rest' | 'event';
+  lane: number;
   startCol: number;
   span: number;
   continuesLeft: boolean;
@@ -88,9 +97,10 @@ interface CellSecondaryItem {
   id: string;
   title: string;
   color: string;
-  kind: 'block' | 'reminder' | 'university';
+  kind: 'block' | 'reminder' | 'university' | 'holiday';
   isDeadline?: boolean;
   isCompleted?: boolean;
+  isIrrenunciable?: boolean;
   priorityRank: number;
 }
 
@@ -116,21 +126,18 @@ function buildMonthGrid42(year: number, month: number): MonthCellItem[] {
   return cells;
 }
 
-function cleanShiftLabel(rawTitle: string): string {
-  const stripped = rawTitle.replace(/^Turno\s+/i, '').trim();
-  return stripped || rawTitle;
-}
-
 function resolvePrimarySpanForDate(
   blocksOnDate: WorkBlockRecord[]
 ): PrimarySpanInfo | null {
   const shift = blocksOnDate.find((b) => b.blockType === 'work_shift');
   if (shift) {
     const color = shift.color || CALENDAR_COLORS.shiftPurple;
-    const label = cleanShiftLabel(shift.title);
+    const label = cleanShiftDisplayLabel(shift.title, 'shift');
+    const initial = resolveShiftInitial(shift.title, 'shift');
     return {
       key: `shift:${label}:${color}`,
       label,
+      initial,
       color,
       kind: 'shift',
     };
@@ -139,9 +146,12 @@ function resolvePrimarySpanForDate(
   const rest = blocksOnDate.find((b) => b.blockType === 'break');
   if (rest) {
     const color = rest.color || CALENDAR_COLORS.habitEmerald;
+    const label = cleanShiftDisplayLabel(rest.title, 'rest');
+    const initial = resolveShiftInitial(rest.title, 'rest');
     return {
       key: `rest:${color}`,
-      label: 'Libre',
+      label,
+      initial,
       color,
       kind: 'rest',
     };
@@ -152,13 +162,20 @@ function resolvePrimarySpanForDate(
 
 function buildWeekSpanSegments(
   rowCells: MonthCellItem[],
-  blocksByDate: Map<string, WorkBlockRecord[]>
-): WeekSpanSegment[] {
+  blocksByDate: Map<string, WorkBlockRecord[]>,
+  multiDayEvents: Array<{
+    id: string;
+    title: string;
+    color: string;
+    startDate: string;
+    endDate: string;
+  }>
+): { segments: WeekSpanSegment[]; laneCount: number } {
   const primaryPerCol = rowCells.map((cell) =>
     resolvePrimarySpanForDate(blocksByDate.get(cell.dateKey) ?? [])
   );
 
-  const segments: WeekSpanSegment[] = [];
+  const shiftSegments: WeekSpanSegment[] = [];
   let col = 0;
 
   while (col < 7) {
@@ -181,11 +198,13 @@ function buildWeekSpanSegments(
     const prevInfo = resolvePrimarySpanForDate(blocksByDate.get(prevKey) ?? []);
     const nextInfo = resolvePrimarySpanForDate(blocksByDate.get(nextKey) ?? []);
 
-    segments.push({
+    shiftSegments.push({
       key: `${info.key}:${rowCells[col]!.dateKey}`,
       label: info.label,
+      initial: info.initial,
       color: info.color,
       kind: info.kind,
+      lane: 0,
       startCol: col,
       span: endCol - col + 1,
       continuesLeft: prevInfo?.key === info.key,
@@ -195,7 +214,67 @@ function buildWeekSpanSegments(
     col = endCol + 1;
   }
 
-  return segments;
+  const rowFirstKey = rowCells[0]!.dateKey;
+  const rowLastKey = rowCells[6]!.dateKey;
+  const baseEventLane = shiftSegments.length > 0 ? 1 : 0;
+  const maxEventLanes = 2;
+  const laneOccupied: boolean[][] = Array.from({ length: maxEventLanes }, () =>
+    Array<boolean>(7).fill(false)
+  );
+  const eventSegments: WeekSpanSegment[] = [];
+
+  for (const ev of multiDayEvents) {
+    if (ev.endDate < rowFirstKey || ev.startDate > rowLastKey) continue;
+
+    let startCol = 0;
+    while (startCol < 7 && rowCells[startCol]!.dateKey < ev.startDate) {
+      startCol += 1;
+    }
+    let endCol = 6;
+    while (endCol >= 0 && rowCells[endCol]!.dateKey > ev.endDate) {
+      endCol -= 1;
+    }
+    if (startCol > endCol) continue;
+
+    let assignedLane = -1;
+    for (let l = 0; l < maxEventLanes; l += 1) {
+      let free = true;
+      for (let c = startCol; c <= endCol; c += 1) {
+        if (laneOccupied[l]![c]) {
+          free = false;
+          break;
+        }
+      }
+      if (free) {
+        assignedLane = l;
+        for (let c = startCol; c <= endCol; c += 1) {
+          laneOccupied[l]![c] = true;
+        }
+        break;
+      }
+    }
+    if (assignedLane < 0) continue;
+
+    eventSegments.push({
+      key: `md-${ev.id}-${rowFirstKey}`,
+      label: ev.title,
+      initial: '',
+      color: ev.color,
+      kind: 'event',
+      lane: baseEventLane + assignedLane,
+      startCol,
+      span: endCol - startCol + 1,
+      continuesLeft: ev.startDate < rowFirstKey,
+      continuesRight: ev.endDate > rowLastKey,
+    });
+  }
+
+  const segments = [...shiftSegments, ...eventSegments];
+  const maxLane = segments.reduce((acc, s) => Math.max(acc, s.lane), -1);
+  return {
+    segments,
+    laneCount: maxLane >= 0 ? maxLane + 1 : 0,
+  };
 }
 
 function webCursor(): ViewStyle | undefined {
@@ -255,105 +334,183 @@ export const MiniCalendarBento: React.FC<MiniCalendarBentoProps> = ({
     return grouped;
   }, [cells]);
 
-  const { blocksByDate, secondaryByDate } = useMemo(() => {
-    const bMap = new Map<string, WorkBlockRecord[]>();
-    const secMap = new Map<string, CellSecondaryItem[]>();
-    const linkedTaskKeys = new Set<string>();
-    const gridFirstKey = cells[0]?.dateKey ?? '';
-    const gridLastKey = cells[cells.length - 1]?.dateKey ?? '';
+  const { blocksByDate, multiDayEvents, holidaysByDate, secondaryByDate } =
+    useMemo(() => {
+      const bMap = new Map<string, WorkBlockRecord[]>();
+      const secMap = new Map<string, CellSecondaryItem[]>();
+      const linkedTaskKeys = new Set<string>();
+      const mdEvents: Array<{
+        id: string;
+        title: string;
+        color: string;
+        startDate: string;
+        endDate: string;
+      }> = [];
+      const gridFirstKey = cells[0]?.dateKey ?? '';
+      const gridLastKey = cells[cells.length - 1]?.dateKey ?? '';
+      const holidayMap = getChileHolidaysMapForRange(gridFirstKey, gridLastKey);
 
-    const activeCourseMap = new Map<string, UniversityCourseRecord>();
-    for (const course of universityCourses) {
-      if (!course.deletedAt && !course.isArchived) {
-        activeCourseMap.set(course.id, course);
+      const activeCourseMap = new Map<string, UniversityCourseRecord>();
+      for (const course of universityCourses) {
+        if (!course.deletedAt && !course.isArchived) {
+          activeCourseMap.set(course.id, course);
+        }
       }
-    }
 
-    for (const blk of allWorkBlocks) {
-      if (blk.deletedAt) continue;
-      if (blk.linkedTaskId) {
-        linkedTaskKeys.add(`${blk.dateKey}:${blk.linkedTaskId}`);
-      }
-      const list = bMap.get(blk.dateKey);
-      if (list) list.push(blk);
-      else bMap.set(blk.dateKey, [blk]);
-
-      if (blk.blockType !== 'work_shift' && blk.blockType !== 'break') {
-        const secList = secMap.get(blk.dateKey) ?? [];
+      // Feriados oficiales de Chile
+      for (const [hDateKey, holiday] of holidayMap.entries()) {
+        const secList = secMap.get(hDateKey) ?? [];
         secList.push({
-          id: `blk-${blk.id}`,
-          title: blk.title,
-          color:
-            blk.color ||
-            (blk.blockType === 'meeting'
-              ? '#F59E0B'
-              : CALENDAR_COLORS.coral),
-          kind: 'block',
-          priorityRank: 25,
+          id: `hol-${hDateKey}`,
+          title: holiday.shortName,
+          color: '#EF4444',
+          kind: 'holiday',
+          isIrrenunciable: holiday.irrenunciable,
+          priorityRank: 5,
         });
-        secMap.set(blk.dateKey, secList);
-      }
-    }
-
-    // Evaluaciones universitarias proyectadas en todo su rango (destacando el día de cierre)
-    for (const ev of universityEvaluations) {
-      if (ev.deletedAt) continue;
-      const course = activeCourseMap.get(ev.courseId);
-      if (universityCourses.length > 0 && !course) continue;
-      const effectiveEnd = ev.endDate >= ev.startDate ? ev.endDate : ev.startDate;
-      if (
-        gridFirstKey &&
-        gridLastKey &&
-        (ev.startDate > gridLastKey || effectiveEnd < gridFirstKey)
-      ) {
-        continue;
+        secMap.set(hDateKey, secList);
       }
 
-      const courseColor =
-        UNIVERSITY_COURSE_COLORS[course?.color ?? 'sand']?.swatch ??
-        CALENDAR_COLORS.universityAmber;
-      const isCompleted = ev.status === 'completed';
+      for (const blk of allWorkBlocks) {
+        if (blk.deletedAt) continue;
+        const effectiveEnd = resolveEffectiveEndDateKey(
+          blk.dateKey,
+          blk.endDateKey
+        );
+        const isMulti = effectiveEnd > blk.dateKey;
 
-      for (const cell of cells) {
-        if (cell.dateKey < ev.startDate || cell.dateKey > effectiveEnd) continue;
-        const isDeadline = cell.dateKey === effectiveEnd && !isCompleted;
-        const secList = secMap.get(cell.dateKey) ?? [];
-        secList.push({
-          id: `uni-${ev.id}-${cell.dateKey}`,
-          title: ev.title,
-          color: courseColor,
-          kind: 'university',
-          isDeadline,
-          isCompleted,
-          priorityRank: isCompleted ? 50 : isDeadline ? 0 : 15,
-        });
-        secMap.set(cell.dateKey, secList);
+        if (blk.linkedTaskId) {
+          linkedTaskKeys.add(`${blk.dateKey}:${blk.linkedTaskId}`);
+        }
+
+        if (blk.blockType === 'work_shift' || blk.blockType === 'break') {
+          if (isMulti) {
+            for (const cell of cells) {
+              if (cell.dateKey < blk.dateKey || cell.dateKey > effectiveEnd) {
+                continue;
+              }
+              const list = bMap.get(cell.dateKey);
+              if (list) list.push(blk);
+              else bMap.set(cell.dateKey, [blk]);
+            }
+          } else {
+            const list = bMap.get(blk.dateKey);
+            if (list) list.push(blk);
+            else bMap.set(blk.dateKey, [blk]);
+          }
+          continue;
+        }
+
+        const blkColor =
+          blk.color ||
+          (blk.blockType === 'meeting' ? '#F59E0B' : CALENDAR_COLORS.coral);
+
+        if (isMulti) {
+          if (
+            !gridFirstKey ||
+            !gridLastKey ||
+            (blk.dateKey <= gridLastKey && effectiveEnd >= gridFirstKey)
+          ) {
+            mdEvents.push({
+              id: blk.id,
+              title: blk.title,
+              color: blkColor,
+              startDate: blk.dateKey,
+              endDate: effectiveEnd,
+            });
+          }
+        } else {
+          const list = bMap.get(blk.dateKey);
+          if (list) list.push(blk);
+          else bMap.set(blk.dateKey, [blk]);
+
+          const secList = secMap.get(blk.dateKey) ?? [];
+          secList.push({
+            id: `blk-${blk.id}`,
+            title: blk.title,
+            color: blkColor,
+            kind: 'block',
+            priorityRank: 25,
+          });
+          secMap.set(blk.dateKey, secList);
+        }
       }
-    }
 
-    for (const t of tasks) {
-      if (t.deletedAt || t.isCompleted) continue;
-      const effectiveKey = getTaskEffectiveDateKey(t);
-      if (!effectiveKey) continue;
-      if (linkedTaskKeys.has(`${effectiveKey}:${t.id}`)) continue;
-      const secList = secMap.get(effectiveKey) ?? [];
-      const isUrgent = t.priority === 3 || Boolean(t.isFlagged);
-      secList.push({
-        id: `task-${t.id}`,
-        title: t.title,
-        color: isUrgent ? CALENDAR_COLORS.coral : '#0EA5E9',
-        kind: 'reminder',
-        priorityRank: isUrgent ? 10 : 20,
+      // Ordenar eventos multi-día: más largos primero, luego por fecha de inicio
+      mdEvents.sort((a, b) => {
+        if (a.startDate !== b.startDate) {
+          return a.startDate.localeCompare(b.startDate);
+        }
+        return b.endDate.localeCompare(a.endDate);
       });
-      secMap.set(effectiveKey, secList);
-    }
 
-    for (const list of secMap.values()) {
-      list.sort((a, b) => a.priorityRank - b.priorityRank);
-    }
+      // Evaluaciones universitarias proyectadas en todo su rango (destacando el día de cierre)
+      for (const ev of universityEvaluations) {
+        if (ev.deletedAt) continue;
+        const course = activeCourseMap.get(ev.courseId);
+        if (universityCourses.length > 0 && !course) continue;
+        const effectiveEnd =
+          ev.endDate >= ev.startDate ? ev.endDate : ev.startDate;
+        if (
+          gridFirstKey &&
+          gridLastKey &&
+          (ev.startDate > gridLastKey || effectiveEnd < gridFirstKey)
+        ) {
+          continue;
+        }
 
-    return { blocksByDate: bMap, secondaryByDate: secMap };
-  }, [allWorkBlocks, cells, tasks, universityCourses, universityEvaluations]);
+        const courseColor =
+          UNIVERSITY_COURSE_COLORS[course?.color ?? 'sand']?.swatch ??
+          CALENDAR_COLORS.universityAmber;
+        const isCompleted = ev.status === 'completed';
+
+        for (const cell of cells) {
+          if (cell.dateKey < ev.startDate || cell.dateKey > effectiveEnd) {
+            continue;
+          }
+          const isDeadline = cell.dateKey === effectiveEnd && !isCompleted;
+          const secList = secMap.get(cell.dateKey) ?? [];
+          secList.push({
+            id: `uni-${ev.id}-${cell.dateKey}`,
+            title: ev.title,
+            color: courseColor,
+            kind: 'university',
+            isDeadline,
+            isCompleted,
+            priorityRank: isCompleted ? 50 : isDeadline ? 0 : 15,
+          });
+          secMap.set(cell.dateKey, secList);
+        }
+      }
+
+      for (const t of tasks) {
+        if (t.deletedAt || t.isCompleted) continue;
+        const effectiveKey = getTaskEffectiveDateKey(t);
+        if (!effectiveKey) continue;
+        if (linkedTaskKeys.has(`${effectiveKey}:${t.id}`)) continue;
+        const secList = secMap.get(effectiveKey) ?? [];
+        const isUrgent = t.priority === 3 || Boolean(t.isFlagged);
+        secList.push({
+          id: `task-${t.id}`,
+          title: t.title,
+          color: isUrgent ? CALENDAR_COLORS.coral : '#0EA5E9',
+          kind: 'reminder',
+          priorityRank: isUrgent ? 10 : 20,
+        });
+        secMap.set(effectiveKey, secList);
+      }
+
+      for (const list of secMap.values()) {
+        list.sort((a, b) => a.priorityRank - b.priorityRank);
+      }
+
+      return {
+        blocksByDate: bMap,
+        multiDayEvents: mdEvents,
+        holidaysByDate: holidayMap,
+        secondaryByDate: secMap,
+      };
+    }, [allWorkBlocks, cells, tasks, universityCourses, universityEvaluations]);
 
   return (
     <LiquidGlassCard
@@ -456,13 +613,20 @@ export const MiniCalendarBento: React.FC<MiniCalendarBentoProps> = ({
         ]}
       >
         {rows.map((row, rowIdx) => {
-          const spanSegments = buildWeekSpanSegments(row, blocksByDate);
+          const { segments: spanSegments, laneCount } = buildWeekSpanSegments(
+            row,
+            blocksByDate,
+            multiDayEvents
+          );
+          const eventsMarginTop = laneCount > 0 ? 4 + laneCount * 18 : 4;
+          const rowMinHeight = laneCount >= 2 ? 92 : 74;
 
           return (
             <View
               key={rowIdx}
               style={[
                 fillHeight ? styles.weekRow : styles.weekRowAuto,
+                { minHeight: rowMinHeight },
                 rowIdx < rows.length - 1 && {
                   borderBottomWidth: 1,
                   borderBottomColor: theme.divider,
@@ -473,6 +637,10 @@ export const MiniCalendarBento: React.FC<MiniCalendarBentoProps> = ({
               {row.map((cell, colIdx) => {
                 const isSelected = cell.dateKey === selectedDateKey;
                 const isToday = cell.dateKey === todayKey;
+                const holiday = holidaysByDate.get(cell.dateKey) ?? null;
+                const primaryShift = resolvePrimarySpanForDate(
+                  blocksByDate.get(cell.dateKey) ?? []
+                );
                 const secItems = secondaryByDate.get(cell.dateKey) ?? [];
                 const dayLabel =
                   cell.dayNumber === 1
@@ -494,6 +662,12 @@ export const MiniCalendarBento: React.FC<MiniCalendarBentoProps> = ({
                           ? 'rgba(255,255,255,0.015)'
                           : 'rgba(15,17,21,0.015)',
                       },
+                      holiday &&
+                        !isSelected && {
+                          backgroundColor: isDark
+                            ? 'rgba(239, 68, 68, 0.08)'
+                            : 'rgba(239, 68, 68, 0.055)',
+                        },
                       isSelected &&
                         !isToday && {
                           backgroundColor: CALENDAR_COLORS.coralSoft,
@@ -501,10 +675,45 @@ export const MiniCalendarBento: React.FC<MiniCalendarBentoProps> = ({
                       webCursor(),
                     ]}
                     accessibilityRole="button"
-                    accessibilityLabel={`Día ${cell.dateKey}`}
+                    accessibilityLabel={
+                      holiday
+                        ? `Día ${cell.dateKey}, feriado ${holiday.name}`
+                        : `Día ${cell.dateKey}`
+                    }
                     accessibilityState={{ selected: isSelected }}
                   >
                     <View style={styles.cellTopRow}>
+                      {primaryShift ? (
+                        <View
+                          style={[
+                            styles.cellShiftInitialBadge,
+                            {
+                              backgroundColor: hexWithAlpha(
+                                primaryShift.color,
+                                isDark ? 0.34 : 0.18
+                              ),
+                              borderColor: hexWithAlpha(
+                                primaryShift.color,
+                                isDark ? 0.58 : 0.42
+                              ),
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.cellShiftInitialText,
+                              {
+                                color: isDark ? '#FFFFFF' : primaryShift.color,
+                              },
+                            ]}
+                          >
+                            {primaryShift.initial}
+                          </Text>
+                        </View>
+                      ) : (
+                        <View />
+                      )}
+
                       <View
                         style={[
                           styles.dayNumBadge,
@@ -524,9 +733,13 @@ export const MiniCalendarBento: React.FC<MiniCalendarBentoProps> = ({
                             {
                               color: isToday
                                 ? '#FFFFFF'
-                                : cell.inCurrentMonth
-                                  ? theme.textPrimary
-                                  : theme.textMuted,
+                                : holiday && cell.inCurrentMonth
+                                  ? isDark
+                                    ? '#FB7185'
+                                    : '#DC2626'
+                                  : cell.inCurrentMonth
+                                    ? theme.textPrimary
+                                    : theme.textMuted,
                             },
                           ]}
                           numberOfLines={1}
@@ -537,7 +750,12 @@ export const MiniCalendarBento: React.FC<MiniCalendarBentoProps> = ({
                     </View>
 
                     {/* Carril reservado para barras continuas + eventos secundarios */}
-                    <View style={styles.cellEventsStack}>
+                    <View
+                      style={[
+                        styles.cellEventsStack,
+                        { marginTop: eventsMarginTop },
+                      ]}
+                    >
                       {secItems.slice(0, 2).map((ev) => (
                         <View
                           key={ev.id}
@@ -547,11 +765,11 @@ export const MiniCalendarBento: React.FC<MiniCalendarBentoProps> = ({
                               backgroundColor: hexWithAlpha(
                                 ev.color,
                                 isDark
-                                  ? ev.isDeadline
-                                    ? 0.32
+                                  ? ev.isDeadline || ev.kind === 'holiday'
+                                    ? 0.3
                                     : 0.24
-                                  : ev.isDeadline
-                                    ? 0.22
+                                  : ev.isDeadline || ev.kind === 'holiday'
+                                    ? 0.18
                                     : 0.14
                               ),
                             },
@@ -570,6 +788,12 @@ export const MiniCalendarBento: React.FC<MiniCalendarBentoProps> = ({
                               }
                               strokeWidth={2.2}
                             />
+                          ) : ev.kind === 'holiday' ? (
+                            <Flag
+                              size={8}
+                              color={isDark ? '#FDA4AF' : '#DC2626'}
+                              strokeWidth={2.2}
+                            />
                           ) : (
                             <View
                               style={[
@@ -582,7 +806,14 @@ export const MiniCalendarBento: React.FC<MiniCalendarBentoProps> = ({
                             style={[
                               styles.secondaryText,
                               {
-                                color: isDark ? theme.textPrimary : ev.color,
+                                color:
+                                  ev.kind === 'holiday'
+                                    ? isDark
+                                      ? '#FECDD3'
+                                      : '#B91C1C'
+                                    : isDark
+                                      ? theme.textPrimary
+                                      : ev.color,
                               },
                               ev.isCompleted && {
                                 textDecorationLine: 'line-through',
@@ -614,64 +845,90 @@ export const MiniCalendarBento: React.FC<MiniCalendarBentoProps> = ({
                 );
               })}
 
-              {/* Barras continuas multi-día de Turnos y Días Libres */}
-              <View pointerEvents="none" style={styles.spanOverlayLayer}>
-                {spanSegments.map((seg) => {
-                  const leftPct = (seg.startCol / 7) * 100;
-                  const widthPct = (seg.span / 7) * 100;
-                  const bg = hexWithAlpha(seg.color, isDark ? 0.28 : 0.16);
+              {/* Barras continuas multi-día de Turnos, Días Libres y Eventos Multi-día */}
+              {spanSegments.length > 0 ? (
+                <View
+                  pointerEvents="none"
+                  style={[
+                    styles.spanOverlayLayer,
+                    { height: Math.max(17, laneCount * 18) },
+                  ]}
+                >
+                  {spanSegments.map((seg) => {
+                    const leftPct = (seg.startCol / 7) * 100;
+                    const widthPct = (seg.span / 7) * 100;
+                    const isMultiEvent = seg.kind === 'event';
+                    const bg = hexWithAlpha(
+                      seg.color,
+                      isMultiEvent
+                        ? isDark
+                          ? 0.36
+                          : 0.22
+                        : isDark
+                          ? 0.28
+                          : 0.16
+                    );
 
-                  return (
-                    <View
-                      key={seg.key}
-                      style={[
-                        styles.spanBarOuter,
-                        {
-                          left: `${leftPct}%` as unknown as number,
-                          width: `${widthPct}%` as unknown as number,
-                          paddingLeft: seg.continuesLeft ? 0 : 2,
-                          paddingRight: seg.continuesRight ? 0 : 2,
-                        },
-                      ]}
-                    >
+                    return (
                       <View
+                        key={seg.key}
                         style={[
-                          styles.spanBarPill,
+                          styles.spanBarOuter,
                           {
-                            backgroundColor: bg,
-                            borderTopLeftRadius: seg.continuesLeft ? 0 : 5,
-                            borderBottomLeftRadius: seg.continuesLeft ? 0 : 5,
-                            borderTopRightRadius: seg.continuesRight ? 0 : 5,
-                            borderBottomRightRadius: seg.continuesRight
-                              ? 0
-                              : 5,
+                            top: seg.lane * 18,
+                            left: `${leftPct}%` as unknown as number,
+                            width: `${widthPct}%` as unknown as number,
+                            paddingLeft: seg.continuesLeft ? 0 : 2,
+                            paddingRight: seg.continuesRight ? 0 : 2,
                           },
                         ]}
                       >
                         <View
                           style={[
-                            styles.spanIconBadge,
-                            { backgroundColor: seg.color },
-                          ]}
-                        >
-                          <Calendar size={8} color="#FFFFFF" strokeWidth={2.4} />
-                        </View>
-                        <Text
-                          style={[
-                            styles.spanBarText,
+                            styles.spanBarPill,
                             {
-                              color: isDark ? '#F5F7FA' : seg.color,
+                              backgroundColor: bg,
+                              borderTopLeftRadius: seg.continuesLeft ? 0 : 5,
+                              borderBottomLeftRadius: seg.continuesLeft ? 0 : 5,
+                              borderTopRightRadius: seg.continuesRight ? 0 : 5,
+                              borderBottomRightRadius: seg.continuesRight
+                                ? 0
+                                : 5,
+                              borderLeftWidth:
+                                isMultiEvent && !seg.continuesLeft ? 2.5 : 0,
+                              borderLeftColor: seg.color,
                             },
                           ]}
-                          numberOfLines={1}
                         >
-                          {seg.label}
-                        </Text>
+                          {!isMultiEvent ? (
+                            <View
+                              style={[
+                                styles.spanIconBadge,
+                                { backgroundColor: seg.color },
+                              ]}
+                            >
+                              <Text style={styles.spanInitialText}>
+                                {seg.initial}
+                              </Text>
+                            </View>
+                          ) : null}
+                          <Text
+                            style={[
+                              styles.spanBarText,
+                              {
+                                color: isDark ? '#F5F7FA' : seg.color,
+                              },
+                            ]}
+                            numberOfLines={1}
+                          >
+                            {seg.label}
+                          </Text>
+                        </View>
                       </View>
-                    </View>
-                  );
-                })}
-              </View>
+                    );
+                  })}
+                </View>
+              ) : null}
             </View>
           );
         })}
@@ -803,7 +1060,24 @@ const styles = StyleSheet.create({
   },
   cellTopRow: {
     flexDirection: 'row',
-    justifyContent: 'flex-end',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 2,
+  },
+  cellShiftInitialBadge: {
+    minWidth: 16,
+    height: 16,
+    paddingHorizontal: 3,
+    borderRadius: 4.5,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  cellShiftInitialText: {
+    fontSize: 9,
+    fontWeight: '800',
+    lineHeight: 11,
   },
   dayNumBadge: {
     minWidth: 20,
@@ -878,12 +1152,18 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   spanIconBadge: {
-    width: 12,
-    height: 12,
-    borderRadius: 3,
+    width: 13,
+    height: 13,
+    borderRadius: 3.5,
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
+  },
+  spanInitialText: {
+    color: '#FFFFFF',
+    fontSize: 8.5,
+    fontWeight: '800',
+    lineHeight: 10,
   },
   spanBarText: {
     flex: 1,

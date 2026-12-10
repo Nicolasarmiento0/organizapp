@@ -9,9 +9,14 @@ import type {
   NotePageRecord,
   UniversityCourseRecord,
   UniversityEvaluationRecord,
+  MonthlyReportRecord,
   SyncChangeset,
   SyncBatchResponse,
 } from '@organiza/shared/schema';
+import {
+  doesWorkBlockCoverDate,
+  normalizeMultiDayEndDateKey,
+} from '@organiza/shared/shiftInitials';
 import {
   createLocalId,
   getTodayDateKey,
@@ -46,6 +51,7 @@ interface CloudCacheState {
   notePages: Record<string, NotePageRecord>;
   universityCourses: Record<string, UniversityCourseRecord>;
   universityEvaluations: Record<string, UniversityEvaluationRecord>;
+  monthlyReports: Record<string, MonthlyReportRecord>;
 }
 
 let memoryState: CloudCacheState = {
@@ -60,6 +66,7 @@ let memoryState: CloudCacheState = {
   notePages: {},
   universityCourses: {},
   universityEvaluations: {},
+  monthlyReports: {},
 };
 
 function createEmptyCollections(): Pick<
@@ -73,6 +80,7 @@ function createEmptyCollections(): Pick<
   | 'notePages'
   | 'universityCourses'
   | 'universityEvaluations'
+  | 'monthlyReports'
 > {
   return {
     tasks: {},
@@ -84,6 +92,7 @@ function createEmptyCollections(): Pick<
     notePages: {},
     universityCourses: {},
     universityEvaluations: {},
+    monthlyReports: {},
   };
 }
 
@@ -139,6 +148,7 @@ function normalizeNotePageRecord(raw: NotePageRecord): NotePageRecord {
 function normalizeWorkBlockRecord(raw: WorkBlockRecord): WorkBlockRecord {
   return {
     ...raw,
+    endDateKey: normalizeMultiDayEndDateKey(raw.dateKey, raw.endDateKey),
     isAllDay: Boolean(raw.isAllDay),
     alertMinutesBefore: raw.alertMinutesBefore ?? null,
     notificationId: raw.notificationId ?? null,
@@ -190,6 +200,29 @@ function normalizeUniversityEvaluationRecord(
     notes: raw.notes ?? null,
     completedAt: raw.completedAt ?? null,
     sortOrder: raw.sortOrder ?? 0,
+  };
+}
+
+function normalizeMonthlyReportRecord(
+  raw: MonthlyReportRecord
+): MonthlyReportRecord {
+  return {
+    ...raw,
+    workedHolidaysCount: Number(raw.workedHolidaysCount ?? 0) || 0,
+    eventsCount: Number(raw.eventsCount ?? 0) || 0,
+    habitsCompletionPercent: Math.max(
+      0,
+      Math.min(100, Number(raw.habitsCompletionPercent ?? 0) || 0)
+    ),
+    habitsCompletedCount: Number(raw.habitsCompletedCount ?? 0) || 0,
+    habitsScheduledCount: Number(raw.habitsScheduledCount ?? 0) || 0,
+    evaluationsCompleted: Number(raw.evaluationsCompleted ?? 0) || 0,
+    evaluationsTotal: Number(raw.evaluationsTotal ?? 0) || 0,
+    remindersCompleted: Number(raw.remindersCompleted ?? 0) || 0,
+    remindersTotal: Number(raw.remindersTotal ?? 0) || 0,
+    summaryText: raw.summaryText ?? '',
+    detailsJson: raw.detailsJson ?? '{}',
+    generatedAt: raw.generatedAt || raw.createdAt || Date.now(),
   };
 }
 
@@ -338,6 +371,13 @@ export const localStore: LocalDatabaseEngine = {
           isDirty: false,
         });
     }
+    for (const remoteReport of response.changes.monthlyReports ?? []) {
+      nextCollections.monthlyReports[remoteReport.id] =
+        normalizeMonthlyReportRecord({
+          ...remoteReport,
+          isDirty: false,
+        });
+    }
 
     memoryState = {
       activeUserId: memoryState.activeUserId,
@@ -464,7 +504,7 @@ export const localStore: LocalDatabaseEngine = {
     const allActive = Object.values(memoryState.workBlocks)
       .filter((b) => !b.deletedAt)
       .map(normalizeWorkBlockRecord);
-    const exactRows = allActive.filter((b) => b.dateKey === dateKey);
+    const exactRows = allActive.filter((b) => doesWorkBlockCoverDate(b, dateKey));
     const exactIds = new Set(exactRows.map((b) => b.id));
     const dow = getDayOfWeekFromKey(dateKey);
 
@@ -640,6 +680,40 @@ export const localStore: LocalDatabaseEngine = {
     });
   },
 
+  getMonthlyReports(): MonthlyReportRecord[] {
+    return Object.values(memoryState.monthlyReports)
+      .filter((r) => !r.deletedAt)
+      .map(normalizeMonthlyReportRecord)
+      .sort((a, b) => a.monthKey.localeCompare(b.monthKey));
+  },
+
+  getMonthlyReportById(id: string): MonthlyReportRecord | undefined {
+    const found = memoryState.monthlyReports[id];
+    return found ? normalizeMonthlyReportRecord(found) : undefined;
+  },
+
+  getMonthlyReportByMonth(monthKey: string): MonthlyReportRecord | undefined {
+    const found = Object.values(memoryState.monthlyReports).find(
+      (r) => !r.deletedAt && r.monthKey === monthKey
+    );
+    return found ? normalizeMonthlyReportRecord(found) : undefined;
+  },
+
+  upsertMonthlyReport(record: MonthlyReportRecord): void {
+    memoryState.monthlyReports[record.id] = normalizeMonthlyReportRecord({
+      ...record,
+    });
+  },
+
+  updateMonthlyReport(id: string, patch: Partial<MonthlyReportRecord>): void {
+    const existing = memoryState.monthlyReports[id];
+    if (!existing) return;
+    memoryState.monthlyReports[id] = normalizeMonthlyReportRecord({
+      ...existing,
+      ...patch,
+    });
+  },
+
   getDirtyChangeset(): SyncChangeset {
     return {
       tasks: Object.values(memoryState.tasks).filter((r) => r.isDirty),
@@ -655,6 +729,9 @@ export const localStore: LocalDatabaseEngine = {
       universityEvaluations: Object.values(
         memoryState.universityEvaluations
       ).filter((r) => r.isDirty),
+      monthlyReports: Object.values(memoryState.monthlyReports).filter(
+        (r) => r.isDirty
+      ),
     };
   },
 
@@ -669,7 +746,8 @@ export const localStore: LocalDatabaseEngine = {
       dirty.shiftTemplates.length +
       dirty.notePages.length +
       (dirty.universityCourses?.length ?? 0) +
-      (dirty.universityEvaluations?.length ?? 0)
+      (dirty.universityEvaluations?.length ?? 0) +
+      (dirty.monthlyReports?.length ?? 0)
     );
   },
 
@@ -733,6 +811,7 @@ export const localStore: LocalDatabaseEngine = {
     markSentClean(sent.notePages, memoryState.notePages);
     markSentClean(sent.universityCourses, memoryState.universityCourses);
     markSentClean(sent.universityEvaluations, memoryState.universityEvaluations);
+    markSentClean(sent.monthlyReports, memoryState.monthlyReports);
 
     mergeRemote(response.changes.tasks, memoryState.tasks, normalizeTaskRecord);
     mergeRemote(response.changes.habits, memoryState.habits, normalizeHabitRecord);
@@ -766,6 +845,11 @@ export const localStore: LocalDatabaseEngine = {
       response.changes.universityEvaluations,
       memoryState.universityEvaluations,
       normalizeUniversityEvaluationRecord
+    );
+    mergeRemote(
+      response.changes.monthlyReports,
+      memoryState.monthlyReports,
+      normalizeMonthlyReportRecord
     );
 
     memoryState.lastSyncedAt = Math.max(

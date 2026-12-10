@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Modal,
@@ -17,10 +17,18 @@ import type {
   WorkBlockRecord,
   WorkBlockType,
 } from '@organiza/shared/schema';
+import { getChileHolidaysMapForRange } from '@organiza/shared/chileHolidays';
+import {
+  countInclusiveDateSpanDays,
+  normalizeMultiDayEndDateKey,
+  resolveEffectiveEndDateKey,
+} from '@organiza/shared/shiftInitials';
 import {
   Bell,
   Briefcase,
   Calendar,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   MapPin,
   Trash2,
@@ -34,15 +42,21 @@ import {
   webModalBackdropSafeStyle,
   webVerticalScrollStyle,
 } from '../../utils/webSafeArea';
+import { getTodayDateKey } from '../../db/client';
 import {
   ALERT_OPTIONS,
   CALENDAR_COLORS,
+  MONTH_NAMES_ES,
+  MONTH_SHORT_ES,
   SHIFT_COLOR_SWATCHES,
+  WEEKDAY_LETTERS,
+  buildMonthMatrix,
   hexWithAlpha,
   minutesToTime,
   normalizeHexColor,
   parseTimeInputSafe,
   parseTimeToMinutes,
+  shiftDateKeyLocal,
   triggerCalendarHaptic,
 } from './calendarUtils';
 
@@ -58,6 +72,8 @@ export interface CalendarEventModalProps {
     id?: string;
     title: string;
     blockType: WorkBlockType;
+    dateKey: string;
+    endDateKey: string | null;
     startTime: string;
     endTime: string;
     isAllDay: boolean;
@@ -66,6 +82,47 @@ export interface CalendarEventModalProps {
     locationOrLink: string;
   }) => void;
   onDelete?: (blockId: string) => void;
+}
+
+type DatePickerTarget = 'start' | 'end' | null;
+
+const MULTI_DAY_PRESETS: ReadonlyArray<{ label: string; deltaDays: number }> = [
+  { label: '1 día', deltaDays: 0 },
+  { label: '3 días', deltaDays: 2 },
+  { label: '5 días', deltaDays: 4 },
+  { label: '1 semana', deltaDays: 6 },
+  { label: '2 semanas', deltaDays: 13 },
+];
+
+function parseDateKeyYM(key: string): { year: number; month: number } {
+  const [yStr, mStr] = key.split('-');
+  const y = Number(yStr);
+  const m = Number(mStr);
+  if (Number.isFinite(y) && Number.isFinite(m) && m >= 1 && m <= 12) {
+    return { year: y, month: m - 1 };
+  }
+  const now = new Date();
+  return { year: now.getFullYear(), month: now.getMonth() };
+}
+
+function formatReadableDateEs(dateKey: string): string {
+  const [yStr, mStr, dStr] = dateKey.split('-');
+  const y = Number(yStr);
+  const m = Number(mStr);
+  const d = Number(dStr);
+  if (!Number.isFinite(y) || !Number.isFinite(m) || !Number.isFinite(d)) {
+    return dateKey;
+  }
+  const shortMonth = MONTH_SHORT_ES[m - 1] ?? '';
+  return `${d} ${shortMonth} ${y}`;
+}
+
+function formatShortDayMonthEs(dateKey: string): string {
+  const [, mStr, dStr] = dateKey.split('-');
+  const m = Number(mStr);
+  const d = Number(dStr);
+  if (!Number.isFinite(m) || !Number.isFinite(d)) return dateKey;
+  return `${d} ${MONTH_SHORT_ES[m - 1] ?? ''}`;
 }
 
 const EVENT_TYPES: ReadonlyArray<{
@@ -104,6 +161,12 @@ export const CalendarEventModal: React.FC<CalendarEventModalProps> = ({
   const scrollMaxHeight = Math.max(180, sheetMaxHeight - 190);
   const [title, setTitle] = useState('');
   const [blockType, setBlockType] = useState<WorkBlockType>('personal');
+  const [startDateKey, setStartDateKey] = useState(dateKey);
+  const [endDateKey, setEndDateKey] = useState(dateKey);
+  const [activeDatePicker, setActiveDatePicker] = useState<DatePickerTarget>(null);
+  const initialYM = parseDateKeyYM(dateKey);
+  const [pickerYear, setPickerYear] = useState(initialYM.year);
+  const [pickerMonth, setPickerMonth] = useState(initialYM.month);
   const [isAllDay, setIsAllDay] = useState(false);
   const [startTime, setStartTime] = useState('10:00');
   const [endTime, setEndTime] = useState('11:00');
@@ -113,12 +176,28 @@ export const CalendarEventModal: React.FC<CalendarEventModalProps> = ({
   const [customHexInput, setCustomHexInput] = useState('');
   const [locationOrLink, setLocationOrLink] = useState('');
 
+  const todayKey = getTodayDateKey();
+
   useEffect(() => {
-    if (!visible) return;
+    if (!visible) {
+      setActiveDatePicker(null);
+      return;
+    }
+    setActiveDatePicker(null);
     if (editingBlock) {
+      const nextStart = editingBlock.dateKey;
+      const nextEnd = resolveEffectiveEndDateKey(
+        editingBlock.dateKey,
+        editingBlock.endDateKey
+      );
       setTitle(editingBlock.title);
       setBlockType(editingBlock.blockType);
-      setIsAllDay(Boolean(editingBlock.isAllDay));
+      setStartDateKey(nextStart);
+      setEndDateKey(nextEnd);
+      const ym = parseDateKeyYM(nextStart);
+      setPickerYear(ym.year);
+      setPickerMonth(ym.month);
+      setIsAllDay(Boolean(editingBlock.isAllDay || nextEnd > nextStart));
       setStartTime(editingBlock.startTime);
       setEndTime(editingBlock.endTime);
       const alertVal = editingBlock.alertMinutesBefore;
@@ -131,6 +210,11 @@ export const CalendarEventModal: React.FC<CalendarEventModalProps> = ({
     } else {
       setTitle('');
       setBlockType('personal');
+      setStartDateKey(dateKey);
+      setEndDateKey(dateKey);
+      const ym = parseDateKeyYM(dateKey);
+      setPickerYear(ym.year);
+      setPickerMonth(ym.month);
       setIsAllDay(initialAllDay);
       setStartTime(initialStartTime);
       setEndTime(initialEndTime);
@@ -139,7 +223,86 @@ export const CalendarEventModal: React.FC<CalendarEventModalProps> = ({
       setCustomHexInput('');
       setLocationOrLink('');
     }
-  }, [visible, editingBlock, initialStartTime, initialEndTime, initialAllDay]);
+  }, [visible, editingBlock, dateKey, initialStartTime, initialEndTime, initialAllDay]);
+
+  const spanDays = useMemo(
+    () => countInclusiveDateSpanDays(startDateKey, endDateKey),
+    [startDateKey, endDateKey]
+  );
+  const isMultiDay = spanDays > 1;
+  const effectiveAllDay = isAllDay || isMultiDay;
+
+  const pickerCells = useMemo(
+    () => buildMonthMatrix(pickerYear, pickerMonth, todayKey),
+    [pickerYear, pickerMonth, todayKey]
+  );
+  const pickerRows = useMemo(() => {
+    const rows: Array<typeof pickerCells> = [];
+    for (let i = 0; i < pickerCells.length; i += 7) {
+      rows.push(pickerCells.slice(i, i + 7));
+    }
+    return rows;
+  }, [pickerCells]);
+  const pickerHolidays = useMemo(() => {
+    const first = pickerCells[0]?.dateKey ?? '';
+    const last = pickerCells[pickerCells.length - 1]?.dateKey ?? '';
+    return getChileHolidaysMapForRange(first, last);
+  }, [pickerCells]);
+
+  const openDatePickerFor = (target: 'start' | 'end') => {
+    triggerCalendarHaptic('selection');
+    if (activeDatePicker === target) {
+      setActiveDatePicker(null);
+      return;
+    }
+    const baseKey = target === 'start' ? startDateKey : endDateKey;
+    const ym = parseDateKeyYM(baseKey);
+    setPickerYear(ym.year);
+    setPickerMonth(ym.month);
+    setActiveDatePicker(target);
+  };
+
+  const shiftPickerMonth = (delta: number) => {
+    triggerCalendarHaptic('light');
+    const next = new Date(pickerYear, pickerMonth + delta, 1);
+    setPickerYear(next.getFullYear());
+    setPickerMonth(next.getMonth());
+  };
+
+  const handleSelectPickerDate = (pickedKey: string) => {
+    triggerCalendarHaptic('selection');
+    if (activeDatePicker === 'start') {
+      const prevDelta = Math.max(0, spanDays - 1);
+      setStartDateKey(pickedKey);
+      if (prevDelta > 0) {
+        const shiftedEnd = shiftDateKeyLocal(pickedKey, prevDelta);
+        setEndDateKey(shiftedEnd);
+      } else if (pickedKey > endDateKey) {
+        setEndDateKey(pickedKey);
+      }
+      setActiveDatePicker('end');
+    } else if (activeDatePicker === 'end') {
+      if (pickedKey < startDateKey) {
+        setStartDateKey(pickedKey);
+        setEndDateKey(pickedKey);
+      } else {
+        setEndDateKey(pickedKey);
+        if (pickedKey > startDateKey) {
+          setIsAllDay(true);
+        }
+      }
+      setActiveDatePicker(null);
+    }
+  };
+
+  const applyMultiDayPreset = (deltaDays: number) => {
+    triggerCalendarHaptic('selection');
+    const nextEnd = shiftDateKeyLocal(startDateKey, deltaDays);
+    setEndDateKey(nextEnd);
+    if (deltaDays > 0) {
+      setIsAllDay(true);
+    }
+  };
 
   const applyDurationChip = (durationMins: number) => {
     triggerCalendarHaptic('selection');
@@ -151,13 +314,16 @@ export const CalendarEventModal: React.FC<CalendarEventModalProps> = ({
   };
 
   const crossesMidnight =
-    !isAllDay &&
+    !effectiveAllDay &&
     parseTimeToMinutes(parseTimeInputSafe(endTime, '10:00')) <
       parseTimeToMinutes(parseTimeInputSafe(startTime, '09:00'));
 
   const handleSubmit = () => {
     const cleanTitle = title.trim();
     if (!cleanTitle) return;
+
+    const normalizedEnd = normalizeMultiDayEndDateKey(startDateKey, endDateKey);
+    const finalAllDay = Boolean(effectiveAllDay || normalizedEnd);
 
     const cleanStart = parseTimeInputSafe(startTime, '09:00');
     let cleanEnd = parseTimeInputSafe(endTime, '10:00');
@@ -170,15 +336,21 @@ export const CalendarEventModal: React.FC<CalendarEventModalProps> = ({
       id: editingBlock?.id,
       title: cleanTitle,
       blockType,
-      startTime: isAllDay ? '00:00' : cleanStart,
-      endTime: isAllDay ? '23:59' : cleanEnd,
-      isAllDay,
-      alertMinutesBefore: isAllDay ? null : alertMinutesBefore,
+      dateKey: startDateKey,
+      endDateKey: normalizedEnd,
+      startTime: finalAllDay ? '00:00' : cleanStart,
+      endTime: finalAllDay ? '23:59' : cleanEnd,
+      isAllDay: finalAllDay,
+      alertMinutesBefore: finalAllDay ? null : alertMinutesBefore,
       color: selectedColor,
       locationOrLink: locationOrLink.trim(),
     });
     onClose();
   };
+
+  const headerSubtitleText = isMultiDay
+    ? `${formatShortDayMonthEs(startDateKey)} – ${formatReadableDateEs(endDateKey)} · ${spanDays} días`
+    : formatReadableDateEs(startDateKey);
 
   return (
     <Modal
@@ -229,8 +401,11 @@ export const CalendarEventModal: React.FC<CalendarEventModalProps> = ({
                 <Text style={[styles.title, { color: theme.textPrimary }]}>
                   {editingBlock ? 'Editar bloque' : 'Nuevo bloque'}
                 </Text>
-                <Text style={[styles.subtitle, { color: theme.textSecondary }]}>
-                  {dateKey}
+                <Text
+                  style={[styles.subtitle, { color: theme.textSecondary }]}
+                  numberOfLines={1}
+                >
+                  {headerSubtitleText}
                 </Text>
               </View>
             </View>
@@ -280,7 +455,7 @@ export const CalendarEventModal: React.FC<CalendarEventModalProps> = ({
             <TextInput
               value={title}
               onChangeText={setTitle}
-              placeholder="Ej. Diseño de producto, Turno o Reunión..."
+              placeholder="Ej. Vacaciones, Viaje, Reunión o Turno..."
               placeholderTextColor={theme.textMuted}
               autoFocus={!editingBlock}
               style={[
@@ -292,6 +467,273 @@ export const CalendarEventModal: React.FC<CalendarEventModalProps> = ({
                 },
               ]}
             />
+
+            {/* Selector libre de Fechas (Inicio y Fin · Soporta varios días) */}
+            <View style={styles.sectionBlock}>
+              <View style={styles.dateHeaderRow}>
+                <Text
+                  style={[styles.sectionLabel, { color: theme.textSecondary }]}
+                >
+                  Fechas (Inicio y Fin)
+                </Text>
+                {isMultiDay ? (
+                  <View
+                    style={[
+                      styles.multiDayCountPill,
+                      {
+                        backgroundColor: CALENDAR_COLORS.coralSoft,
+                        borderColor: CALENDAR_COLORS.coralBorder,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.multiDayCountText,
+                        { color: CALENDAR_COLORS.coral },
+                      ]}
+                    >
+                      {spanDays} días
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
+
+              <View style={styles.dateButtonsRow}>
+                <Pressable
+                  onPress={() => openDatePickerFor('start')}
+                  style={[
+                    styles.datePickerBtn,
+                    {
+                      backgroundColor: theme.inputBg,
+                      borderColor:
+                        activeDatePicker === 'start'
+                          ? CALENDAR_COLORS.coral
+                          : theme.glassBorder,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.datePickerBtnLabel,
+                      { color: theme.textMuted },
+                    ]}
+                  >
+                    Desde
+                  </Text>
+                  <Text
+                    style={[
+                      styles.datePickerBtnValue,
+                      { color: theme.textPrimary },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {formatReadableDateEs(startDateKey)}
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  onPress={() => openDatePickerFor('end')}
+                  style={[
+                    styles.datePickerBtn,
+                    {
+                      backgroundColor: theme.inputBg,
+                      borderColor:
+                        activeDatePicker === 'end'
+                          ? CALENDAR_COLORS.coral
+                          : theme.glassBorder,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.datePickerBtnLabel,
+                      { color: theme.textMuted },
+                    ]}
+                  >
+                    Hasta
+                  </Text>
+                  <Text
+                    style={[
+                      styles.datePickerBtnValue,
+                      { color: theme.textPrimary },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {formatReadableDateEs(endDateKey)}
+                  </Text>
+                </Pressable>
+              </View>
+
+              <View style={styles.chipsRow}>
+                {MULTI_DAY_PRESETS.map((preset) => {
+                  const active = spanDays === preset.deltaDays + 1;
+                  return (
+                    <Pressable
+                      key={preset.label}
+                      onPress={() => applyMultiDayPreset(preset.deltaDays)}
+                      style={[
+                        styles.durationChip,
+                        {
+                          backgroundColor: active
+                            ? CALENDAR_COLORS.coralSoft
+                            : theme.pillBg,
+                          borderColor: active
+                            ? CALENDAR_COLORS.coralBorder
+                            : theme.glassBorder,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.durationChipText,
+                          {
+                            color: active
+                              ? CALENDAR_COLORS.coral
+                              : theme.textSecondary,
+                          },
+                          active && { fontWeight: '700' },
+                        ]}
+                      >
+                        {preset.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              {activeDatePicker ? (
+                <View
+                  style={[
+                    styles.inlineCalendarBox,
+                    {
+                      backgroundColor: theme.cardElevated,
+                      borderColor: theme.glassBorderStrong,
+                    },
+                  ]}
+                >
+                  <View style={styles.inlineCalHeader}>
+                    <Text
+                      style={[
+                        styles.inlineCalMonthTitle,
+                        { color: theme.textPrimary },
+                      ]}
+                    >
+                      {MONTH_NAMES_ES[pickerMonth]} {pickerYear} ·{' '}
+                      {activeDatePicker === 'start'
+                        ? 'Elige inicio'
+                        : 'Elige término'}
+                    </Text>
+                    <View style={styles.inlineCalArrows}>
+                      <Pressable
+                        onPress={() => shiftPickerMonth(-1)}
+                        style={[
+                          styles.inlineCalArrowBtn,
+                          {
+                            backgroundColor: theme.pillBg,
+                            borderColor: theme.glassBorder,
+                          },
+                        ]}
+                        accessibilityLabel="Mes anterior"
+                      >
+                        <ChevronLeft
+                          size={14}
+                          color={theme.textPrimary}
+                          strokeWidth={2.2}
+                        />
+                      </Pressable>
+                      <Pressable
+                        onPress={() => shiftPickerMonth(1)}
+                        style={[
+                          styles.inlineCalArrowBtn,
+                          {
+                            backgroundColor: theme.pillBg,
+                            borderColor: theme.glassBorder,
+                          },
+                        ]}
+                        accessibilityLabel="Mes siguiente"
+                      >
+                        <ChevronRight
+                          size={14}
+                          color={theme.textPrimary}
+                          strokeWidth={2.2}
+                        />
+                      </Pressable>
+                    </View>
+                  </View>
+
+                  <View style={styles.inlineCalWeekRow}>
+                    {WEEKDAY_LETTERS.map((l, idx) => (
+                      <Text
+                        key={`${l}-${idx}`}
+                        style={[
+                          styles.inlineCalWeekday,
+                          { color: theme.textMuted },
+                        ]}
+                      >
+                        {l}
+                      </Text>
+                    ))}
+                  </View>
+
+                  <View style={styles.inlineCalGrid}>
+                    {pickerRows.map((row, rIdx) => (
+                      <View key={rIdx} style={styles.inlineCalRow}>
+                        {row.map((cell) => {
+                          const isStart = cell.dateKey === startDateKey;
+                          const isEnd = cell.dateKey === endDateKey;
+                          const isInRange =
+                            cell.dateKey > startDateKey &&
+                            cell.dateKey < endDateKey;
+                          const isEdge = isStart || isEnd;
+                          const isHol = pickerHolidays.has(cell.dateKey);
+
+                          return (
+                            <Pressable
+                              key={cell.dateKey}
+                              onPress={() =>
+                                handleSelectPickerDate(cell.dateKey)
+                              }
+                              style={[
+                                styles.inlineCalCell,
+                                isInRange && {
+                                  backgroundColor: CALENDAR_COLORS.coralSoft,
+                                },
+                                isEdge && {
+                                  backgroundColor: CALENDAR_COLORS.coral,
+                                },
+                                cell.isToday &&
+                                  !isEdge && {
+                                    borderWidth: 1,
+                                    borderColor: CALENDAR_COLORS.coral,
+                                  },
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.inlineCalDayText,
+                                  {
+                                    color: isEdge
+                                      ? '#FFFFFF'
+                                      : isHol && cell.inCurrentMonth
+                                        ? '#EF4444'
+                                        : cell.inCurrentMonth
+                                          ? theme.textPrimary
+                                          : theme.textMuted,
+                                  },
+                                  isEdge && { fontWeight: '800' },
+                                ]}
+                              >
+                                {cell.dayNumber}
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                    ))}
+                  </View>
+                </View>
+              ) : null}
+            </View>
 
             {/* Tipo de Bloque */}
             <View style={styles.sectionBlock}>
@@ -366,12 +808,27 @@ export const CalendarEventModal: React.FC<CalendarEventModalProps> = ({
                   color={CALENDAR_COLORS.coral}
                   strokeWidth={2}
                 />
-                <Text style={[styles.switchLabel, { color: theme.textPrimary }]}>
-                  Todo el día
-                </Text>
+                <View style={styles.switchLabelCol}>
+                  <Text
+                    style={[styles.switchLabel, { color: theme.textPrimary }]}
+                  >
+                    Todo el día
+                  </Text>
+                  {isMultiDay ? (
+                    <Text
+                      style={[
+                        styles.switchSubLabel,
+                        { color: theme.textSecondary },
+                      ]}
+                    >
+                      Activo automáticamente para eventos de varios días
+                    </Text>
+                  ) : null}
+                </View>
               </View>
               <Switch
-                value={isAllDay}
+                value={effectiveAllDay}
+                disabled={isMultiDay}
                 onValueChange={(val) => {
                   triggerCalendarHaptic('selection');
                   setIsAllDay(val);
@@ -385,7 +842,7 @@ export const CalendarEventModal: React.FC<CalendarEventModalProps> = ({
             </View>
 
             {/* Horarios + Duración rápida */}
-            {!isAllDay ? (
+            {!effectiveAllDay ? (
               <View style={styles.sectionBlock}>
                 <View style={styles.timeRow}>
                   <View style={styles.timeCol}>
@@ -483,7 +940,7 @@ export const CalendarEventModal: React.FC<CalendarEventModalProps> = ({
             ) : null}
 
             {/* Alertas Locales Escalonadas ($0 USD) */}
-            {!isAllDay ? (
+            {!effectiveAllDay ? (
               <View style={styles.sectionBlock}>
                 <View style={styles.labelWithIcon}>
                   <Bell
@@ -784,13 +1241,123 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   switchLeft: {
+    flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
   },
+  switchLabelCol: {
+    flex: 1,
+    minWidth: 0,
+  },
   switchLabel: {
     fontSize: 14,
     fontWeight: '600',
+  },
+  switchSubLabel: {
+    fontSize: 11,
+    marginTop: 1,
+  },
+  dateHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  multiDayCountPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: radii.pill,
+    borderWidth: 1,
+  },
+  multiDayCountText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  dateButtonsRow: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+  },
+  datePickerBtn: {
+    flex: 1,
+    minWidth: 0,
+    borderWidth: 1,
+    borderRadius: radii.md,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    gap: 2,
+  },
+  datePickerBtnLabel: {
+    fontSize: 10,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
+  datePickerBtnValue: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  inlineCalendarBox: {
+    borderWidth: 1,
+    borderRadius: radii.md,
+    padding: 10,
+    gap: 6,
+    marginTop: 2,
+  },
+  inlineCalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  inlineCalMonthTitle: {
+    flex: 1,
+    minWidth: 0,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  inlineCalArrows: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 0,
+  },
+  inlineCalArrowBtn: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  inlineCalWeekRow: {
+    flexDirection: 'row',
+  },
+  inlineCalWeekday: {
+    flex: 1,
+    textAlign: 'center',
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  inlineCalGrid: {
+    gap: 2,
+  },
+  inlineCalRow: {
+    flexDirection: 'row',
+    gap: 2,
+  },
+  inlineCalCell: {
+    flex: 1,
+    height: 30,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  inlineCalDayText: {
+    fontSize: 12,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
   },
   timeRow: {
     flexDirection: 'row',

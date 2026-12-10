@@ -205,7 +205,8 @@ export const workBlocks = sqliteTable(
     userId: text('user_id').notNull(),
     title: text('title').notNull(),
     blockType: text('block_type').$type<WorkBlockType>().notNull().default('deep_work'),
-    dateKey: text('date_key').notNull(), // YYYY-MM-DD
+    dateKey: text('date_key').notNull(), // YYYY-MM-DD (inicio)
+    endDateKey: text('end_date_key'), // YYYY-MM-DD opcional (eventos multi-día; null = 1 día)
     startTime: text('start_time').notNull(), // HH:mm
     endTime: text('end_time').notNull(), // HH:mm
     isAllDay: integer('is_all_day', { mode: 'boolean' }).notNull().default(false),
@@ -223,6 +224,7 @@ export const workBlocks = sqliteTable(
   },
   (table) => [
     index('idx_work_blocks_date').on(table.dateKey, table.startTime),
+    index('idx_work_blocks_user_range').on(table.userId, table.dateKey, table.endDateKey),
     index('idx_work_blocks_dirty').on(table.isDirty),
   ]
 );
@@ -417,6 +419,42 @@ export const universityEvaluations = sqliteTable(
 
 /**
  * ============================================================================
+ * 5d. REPORTES MENSUALES AUTOMÁTICOS (Corte día 30 de cada mes / 28 en febrero)
+ * ============================================================================
+ */
+export const monthlyReports = sqliteTable(
+  'monthly_reports',
+  {
+    id: text('id').primaryKey(), // Determinístico: `${userId}_${monthKey}`
+    userId: text('user_id').notNull(),
+    monthKey: text('month_key').notNull(), // YYYY-MM (ej. '2026-12')
+    cutoffDateKey: text('cutoff_date_key').notNull(), // YYYY-MM-30 o YYYY-02-28
+    workedHolidaysCount: integer('worked_holidays_count').notNull().default(0),
+    eventsCount: integer('events_count').notNull().default(0),
+    habitsCompletionPercent: integer('habits_completion_percent').notNull().default(0),
+    habitsCompletedCount: integer('habits_completed_count').notNull().default(0),
+    habitsScheduledCount: integer('habits_scheduled_count').notNull().default(0),
+    evaluationsCompleted: integer('evaluations_completed').notNull().default(0),
+    evaluationsTotal: integer('evaluations_total').notNull().default(0),
+    remindersCompleted: integer('reminders_completed').notNull().default(0),
+    remindersTotal: integer('reminders_total').notNull().default(0),
+    summaryText: text('summary_text').notNull().default(''),
+    detailsJson: text('details_json').notNull().default('{}'),
+    generatedAt: integer('generated_at').notNull(),
+    isDirty: integer('is_dirty', { mode: 'boolean' }).notNull().default(true),
+    deletedAt: integer('deleted_at'),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [
+    index('idx_monthly_reports_user_updated').on(table.userId, table.updatedAt),
+    index('idx_monthly_reports_user_month').on(table.userId, table.monthKey),
+    index('idx_monthly_reports_dirty').on(table.isDirty),
+  ]
+);
+
+/**
+ * ============================================================================
  * 6. METADATOS LOCALES DE SINCRONIZACIÓN (Expo SQLite Local Engine)
  * ============================================================================
  */
@@ -464,6 +502,9 @@ export type NewUniversityCourseRecord = typeof universityCourses.$inferInsert;
 export type UniversityEvaluationRecord = typeof universityEvaluations.$inferSelect;
 export type NewUniversityEvaluationRecord = typeof universityEvaluations.$inferInsert;
 
+export type MonthlyReportRecord = typeof monthlyReports.$inferSelect;
+export type NewMonthlyReportRecord = typeof monthlyReports.$inferInsert;
+
 export interface SyncChangeset {
   tasks: TaskRecord[];
   habits: HabitRecord[];
@@ -474,6 +515,7 @@ export interface SyncChangeset {
   notePages: NotePageRecord[];
   universityCourses?: UniversityCourseRecord[];
   universityEvaluations?: UniversityEvaluationRecord[];
+  monthlyReports?: MonthlyReportRecord[];
 }
 
 export interface SyncPushRequest {
@@ -583,6 +625,7 @@ export const LOCAL_SQLITE_BOOTSTRAP_SQL: readonly string[] = [
     title TEXT NOT NULL,
     block_type TEXT NOT NULL DEFAULT 'deep_work',
     date_key TEXT NOT NULL,
+    end_date_key TEXT,
     start_time TEXT NOT NULL,
     end_time TEXT NOT NULL,
     is_all_day INTEGER NOT NULL DEFAULT 0,
@@ -599,6 +642,7 @@ export const LOCAL_SQLITE_BOOTSTRAP_SQL: readonly string[] = [
     updated_at INTEGER NOT NULL
   );`,
   `CREATE INDEX IF NOT EXISTS idx_work_blocks_date ON work_blocks(date_key, start_time);`,
+  `CREATE INDEX IF NOT EXISTS idx_work_blocks_user_range ON work_blocks(user_id, date_key, end_date_key);`,
   `CREATE INDEX IF NOT EXISTS idx_work_blocks_dirty ON work_blocks(is_dirty);`,
 
   `CREATE TABLE IF NOT EXISTS shift_templates (
@@ -680,6 +724,32 @@ export const LOCAL_SQLITE_BOOTSTRAP_SQL: readonly string[] = [
   `CREATE INDEX IF NOT EXISTS idx_university_evals_course ON university_evaluations(course_id);`,
   `CREATE INDEX IF NOT EXISTS idx_university_evals_pending_dates ON university_evaluations(status, reminder_enabled, start_date, end_date, deleted_at);`,
   `CREATE INDEX IF NOT EXISTS idx_university_evals_dirty ON university_evaluations(is_dirty);`,
+
+  `CREATE TABLE IF NOT EXISTS monthly_reports (
+    id TEXT PRIMARY KEY NOT NULL,
+    user_id TEXT NOT NULL,
+    month_key TEXT NOT NULL,
+    cutoff_date_key TEXT NOT NULL,
+    worked_holidays_count INTEGER NOT NULL DEFAULT 0,
+    events_count INTEGER NOT NULL DEFAULT 0,
+    habits_completion_percent INTEGER NOT NULL DEFAULT 0,
+    habits_completed_count INTEGER NOT NULL DEFAULT 0,
+    habits_scheduled_count INTEGER NOT NULL DEFAULT 0,
+    evaluations_completed INTEGER NOT NULL DEFAULT 0,
+    evaluations_total INTEGER NOT NULL DEFAULT 0,
+    reminders_completed INTEGER NOT NULL DEFAULT 0,
+    reminders_total INTEGER NOT NULL DEFAULT 0,
+    summary_text TEXT NOT NULL DEFAULT '',
+    details_json TEXT NOT NULL DEFAULT '{}',
+    generated_at INTEGER NOT NULL,
+    is_dirty INTEGER NOT NULL DEFAULT 1,
+    deleted_at INTEGER,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );`,
+  `CREATE INDEX IF NOT EXISTS idx_monthly_reports_user_updated ON monthly_reports(user_id, updated_at);`,
+  `CREATE INDEX IF NOT EXISTS idx_monthly_reports_user_month ON monthly_reports(user_id, month_key);`,
+  `CREATE INDEX IF NOT EXISTS idx_monthly_reports_dirty ON monthly_reports(is_dirty);`,
 
   `CREATE TABLE IF NOT EXISTS sync_meta (
     key TEXT PRIMARY KEY NOT NULL,
@@ -818,4 +888,43 @@ export const LOCAL_SQLITE_MIGRATION_V7_SQL: readonly string[] = [
   `CREATE INDEX IF NOT EXISTS idx_university_evals_course ON university_evaluations(course_id);`,
   `CREATE INDEX IF NOT EXISTS idx_university_evals_pending_dates ON university_evaluations(status, reminder_enabled, start_date, end_date, deleted_at);`,
   `CREATE INDEX IF NOT EXISTS idx_university_evals_dirty ON university_evaluations(is_dirty);`,
+];
+
+/**
+ * Sentencias de migración incremental V8 (Eventos multi-día en calendario: columna `end_date_key`).
+ */
+export const LOCAL_SQLITE_MIGRATION_V8_SQL: readonly string[] = [
+  `ALTER TABLE work_blocks ADD COLUMN end_date_key TEXT;`,
+  `CREATE INDEX IF NOT EXISTS idx_work_blocks_user_range ON work_blocks(user_id, date_key, end_date_key);`,
+];
+
+/**
+ * Sentencias de migración incremental V9 (Reportes Mensuales automáticos día 30 / 28 feb).
+ */
+export const LOCAL_SQLITE_MIGRATION_V9_SQL: readonly string[] = [
+  `CREATE TABLE IF NOT EXISTS monthly_reports (
+    id TEXT PRIMARY KEY NOT NULL,
+    user_id TEXT NOT NULL,
+    month_key TEXT NOT NULL,
+    cutoff_date_key TEXT NOT NULL,
+    worked_holidays_count INTEGER NOT NULL DEFAULT 0,
+    events_count INTEGER NOT NULL DEFAULT 0,
+    habits_completion_percent INTEGER NOT NULL DEFAULT 0,
+    habits_completed_count INTEGER NOT NULL DEFAULT 0,
+    habits_scheduled_count INTEGER NOT NULL DEFAULT 0,
+    evaluations_completed INTEGER NOT NULL DEFAULT 0,
+    evaluations_total INTEGER NOT NULL DEFAULT 0,
+    reminders_completed INTEGER NOT NULL DEFAULT 0,
+    reminders_total INTEGER NOT NULL DEFAULT 0,
+    summary_text TEXT NOT NULL DEFAULT '',
+    details_json TEXT NOT NULL DEFAULT '{}',
+    generated_at INTEGER NOT NULL,
+    is_dirty INTEGER NOT NULL DEFAULT 1,
+    deleted_at INTEGER,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );`,
+  `CREATE INDEX IF NOT EXISTS idx_monthly_reports_user_updated ON monthly_reports(user_id, updated_at);`,
+  `CREATE INDEX IF NOT EXISTS idx_monthly_reports_user_month ON monthly_reports(user_id, month_key);`,
+  `CREATE INDEX IF NOT EXISTS idx_monthly_reports_dirty ON monthly_reports(is_dirty);`,
 ];

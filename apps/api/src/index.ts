@@ -21,12 +21,20 @@ import {
   notePages,
   universityCourses,
   universityEvaluations,
+  monthlyReports,
   pushSubscriptions,
   type UniversityCourseColor,
   type UniversityEvaluationStatus,
   type SyncPushRequest,
   type SyncBatchResponse,
 } from '@organiza/shared/schema';
+import { normalizeMultiDayEndDateKey } from '@organiza/shared/shiftInitials';
+import {
+  DEFAULT_MONTHLY_REPORT_TIMEZONE,
+  computeMonthlyReportSnapshot,
+  isMonthlyReportDueForDate,
+  parseMonthKey,
+} from '@organiza/shared/monthlyReports';
 import {
   generateSessionToken,
   hashPassword,
@@ -48,6 +56,7 @@ import {
 import {
   buildUniversityPushMessage,
   evaluateUniversityReminderTrigger,
+  getLocalDateAndTimeParts,
 } from './universityNotifications';
 import { registerWidgetRoutes } from './widgetRoutes';
 
@@ -59,6 +68,62 @@ const app = new Hono<{
   Bindings: CloudflareBindings;
   Variables: AppVariables;
 }>();
+
+function isMissingMonthlyReportsTableError(error: unknown): boolean {
+  const msg = (error instanceof Error ? error.message : String(error ?? '')).toLowerCase();
+  return msg.includes('no such table') && msg.includes('monthly_reports');
+}
+
+async function ensureMonthlyReportsTable(rawDb: D1Database): Promise<void> {
+  await rawDb.batch([
+    rawDb.prepare(`CREATE TABLE IF NOT EXISTS monthly_reports (
+      id TEXT PRIMARY KEY NOT NULL,
+      user_id TEXT NOT NULL,
+      month_key TEXT NOT NULL,
+      cutoff_date_key TEXT NOT NULL,
+      worked_holidays_count INTEGER NOT NULL DEFAULT 0,
+      events_count INTEGER NOT NULL DEFAULT 0,
+      habits_completion_percent INTEGER NOT NULL DEFAULT 0,
+      habits_completed_count INTEGER NOT NULL DEFAULT 0,
+      habits_scheduled_count INTEGER NOT NULL DEFAULT 0,
+      evaluations_completed INTEGER NOT NULL DEFAULT 0,
+      evaluations_total INTEGER NOT NULL DEFAULT 0,
+      reminders_completed INTEGER NOT NULL DEFAULT 0,
+      reminders_total INTEGER NOT NULL DEFAULT 0,
+      summary_text TEXT NOT NULL DEFAULT '',
+      details_json TEXT NOT NULL DEFAULT '{}',
+      generated_at INTEGER NOT NULL,
+      is_dirty INTEGER NOT NULL DEFAULT 0,
+      deleted_at INTEGER,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    )`),
+    rawDb.prepare(
+      `CREATE INDEX IF NOT EXISTS idx_monthly_reports_user_updated ON monthly_reports(user_id, updated_at)`
+    ),
+    rawDb.prepare(
+      `CREATE INDEX IF NOT EXISTS idx_monthly_reports_user_month ON monthly_reports(user_id, month_key)`
+    ),
+    rawDb.prepare(
+      `CREATE INDEX IF NOT EXISTS idx_monthly_reports_dirty ON monthly_reports(is_dirty)`
+    ),
+  ]);
+}
+
+async function withMonthlyReportsTableRetry<T>(
+  rawDb: D1Database,
+  operation: () => Promise<T>
+): Promise<T> {
+  try {
+    return await operation();
+  } catch (error) {
+    if (!isMissingMonthlyReportsTableError(error)) {
+      throw error;
+    }
+    await ensureMonthlyReportsTable(rawDb);
+    return operation();
+  }
+}
 
 function logEvent(level: 'info' | 'warn' | 'error', event: string, details: Record<string, unknown>) {
   console.log(
@@ -631,6 +696,7 @@ app.post('/api/sync', async (c) => {
             title: item.title,
             blockType: item.blockType ?? 'deep_work',
             dateKey: item.dateKey,
+            endDateKey: normalizeMultiDayEndDateKey(item.dateKey, item.endDateKey),
             startTime: item.startTime,
             endTime: item.endTime,
             isAllDay: Boolean(item.isAllDay),
@@ -926,6 +992,71 @@ app.post('/api/sync', async (c) => {
       }
     }
 
+    // 5d. Upsert Reportes Mensuales (Corte día 30 / 28 en febrero)
+    for (const item of incoming.monthlyReports ?? []) {
+      if (!parseMonthKey(item.monthKey)) {
+        continue;
+      }
+
+      const existing = await withMonthlyReportsTableRetry(c.env.DB, () =>
+        db
+          .select({
+            userId: monthlyReports.userId,
+            updatedAt: monthlyReports.updatedAt,
+          })
+          .from(monthlyReports)
+          .where(eq(monthlyReports.id, item.id))
+          .get()
+      );
+
+      if (existing && existing.userId !== user.id) {
+        continue;
+      }
+
+      if (!existing || (item.updatedAt ?? 0) >= existing.updatedAt) {
+        const canonicalUpdatedAt = Math.max(
+          serverTimestamp,
+          item.updatedAt || serverTimestamp
+        );
+        maxWrittenUpdatedAt = Math.max(maxWrittenUpdatedAt, canonicalUpdatedAt);
+        const sanitized = {
+          id: item.id,
+          userId: user.id,
+          monthKey: item.monthKey,
+          cutoffDateKey: item.cutoffDateKey,
+          workedHolidaysCount: Math.max(0, Math.trunc(item.workedHolidaysCount ?? 0)),
+          eventsCount: Math.max(0, Math.trunc(item.eventsCount ?? 0)),
+          habitsCompletionPercent: Math.max(
+            0,
+            Math.min(100, Math.trunc(item.habitsCompletionPercent ?? 0))
+          ),
+          habitsCompletedCount: Math.max(0, Math.trunc(item.habitsCompletedCount ?? 0)),
+          habitsScheduledCount: Math.max(0, Math.trunc(item.habitsScheduledCount ?? 0)),
+          evaluationsCompleted: Math.max(0, Math.trunc(item.evaluationsCompleted ?? 0)),
+          evaluationsTotal: Math.max(0, Math.trunc(item.evaluationsTotal ?? 0)),
+          remindersCompleted: Math.max(0, Math.trunc(item.remindersCompleted ?? 0)),
+          remindersTotal: Math.max(0, Math.trunc(item.remindersTotal ?? 0)),
+          summaryText: item.summaryText ?? '',
+          detailsJson: item.detailsJson ?? '{}',
+          generatedAt: item.generatedAt || canonicalUpdatedAt,
+          isDirty: false,
+          deletedAt: item.deletedAt ?? null,
+          createdAt: item.createdAt || canonicalUpdatedAt,
+          updatedAt: canonicalUpdatedAt,
+        };
+        await withMonthlyReportsTableRetry(c.env.DB, () =>
+          db
+            .insert(monthlyReports)
+            .values(sanitized)
+            .onConflictDoUpdate({
+              target: monthlyReports.id,
+              set: sanitized,
+            })
+        );
+        acceptedCount += 1;
+      }
+    }
+
     // 6. Pull: Obtener todos los cambios modificados desde `lastSyncedAt` (o todo si lastSyncedAt === 0)
     const [
       deltaTasks,
@@ -937,6 +1068,7 @@ app.post('/api/sync', async (c) => {
       deltaNotePages,
       deltaUniversityCourses,
       deltaUniversityEvaluations,
+      deltaMonthlyReports,
     ] = await Promise.all([
       db
         .select()
@@ -1025,6 +1157,20 @@ app.post('/api/sync', async (c) => {
               )
         )
         .all(),
+      withMonthlyReportsTableRetry(c.env.DB, () =>
+        db
+          .select()
+          .from(monthlyReports)
+          .where(
+            lastSyncedAt === 0
+              ? eq(monthlyReports.userId, user.id)
+              : and(
+                  eq(monthlyReports.userId, user.id),
+                  gt(monthlyReports.updatedAt, lastSyncedAt)
+                )
+          )
+          .all()
+      ),
     ]);
 
     let responseTimestamp = Math.max(serverTimestamp, maxWrittenUpdatedAt);
@@ -1038,6 +1184,7 @@ app.post('/api/sync', async (c) => {
       ...deltaNotePages,
       ...deltaUniversityCourses,
       ...deltaUniversityEvaluations,
+      ...deltaMonthlyReports,
     ]) {
       if (row.updatedAt > responseTimestamp) {
         responseTimestamp = row.updatedAt;
@@ -1058,7 +1205,8 @@ app.post('/api/sync', async (c) => {
         deltaShiftTemplates.length +
         deltaNotePages.length +
         deltaUniversityCourses.length +
-        deltaUniversityEvaluations.length,
+        deltaUniversityEvaluations.length +
+        deltaMonthlyReports.length,
     });
 
     const response: SyncBatchResponse = {
@@ -1075,6 +1223,7 @@ app.post('/api/sync', async (c) => {
         notePages: deltaNotePages,
         universityCourses: deltaUniversityCourses,
         universityEvaluations: deltaUniversityEvaluations,
+        monthlyReports: deltaMonthlyReports,
       },
     };
 
@@ -1107,6 +1256,7 @@ app.get('/api/sync/pull', async (c) => {
     deltaNotePages,
     deltaUniversityCourses,
     deltaUniversityEvaluations,
+    deltaMonthlyReports,
   ] = await Promise.all([
     db
       .select()
@@ -1195,6 +1345,20 @@ app.get('/api/sync/pull', async (c) => {
             )
       )
       .all(),
+    withMonthlyReportsTableRetry(c.env.DB, () =>
+      db
+        .select()
+        .from(monthlyReports)
+        .where(
+          since === 0
+            ? eq(monthlyReports.userId, user.id)
+            : and(
+                eq(monthlyReports.userId, user.id),
+                gt(monthlyReports.updatedAt, since)
+              )
+        )
+        .all()
+    ),
   ]);
 
   let serverTimestamp = Date.now();
@@ -1208,6 +1372,7 @@ app.get('/api/sync/pull', async (c) => {
     ...deltaNotePages,
     ...deltaUniversityCourses,
     ...deltaUniversityEvaluations,
+    ...deltaMonthlyReports,
   ]) {
     if (row.updatedAt > serverTimestamp) {
       serverTimestamp = row.updatedAt;
@@ -1228,6 +1393,7 @@ app.get('/api/sync/pull', async (c) => {
       notePages: deltaNotePages,
       universityCourses: deltaUniversityCourses,
       universityEvaluations: deltaUniversityEvaluations,
+      monthlyReports: deltaMonthlyReports,
     },
   };
 
@@ -2116,6 +2282,153 @@ async function processDueRemindersCron(
   });
 }
 
+async function processMonthlyReportsCron(
+  env: CloudflareBindings,
+  scheduledTimeMs: number
+): Promise<void> {
+  const now = scheduledTimeMs > 0 ? scheduledTimeMs : Date.now();
+  const { dateKey: localDateKey, timeHHmm } = getLocalDateAndTimeParts(
+    now,
+    DEFAULT_MONTHLY_REPORT_TIMEZONE
+  );
+  const dueCheck = isMonthlyReportDueForDate(localDateKey);
+  if (!dueCheck.due) {
+    return;
+  }
+
+  // En los días de corte (30/31 o 28/29 feb), verificar cada 15 min para no saturar D1
+  const minute = Number(timeHHmm.slice(3, 5));
+  if (Number.isFinite(minute) && minute % 15 !== 0) {
+    return;
+  }
+
+  const pendingUsersRes = await withMonthlyReportsTableRetry(env.DB, () =>
+    env.DB.prepare(
+      `SELECT u.id
+       FROM user u
+       LEFT JOIN monthly_reports mr
+         ON mr.user_id = u.id
+        AND mr.month_key = ?
+        AND mr.deleted_at IS NULL
+       WHERE mr.id IS NULL
+       LIMIT 15`
+    )
+      .bind(dueCheck.monthKey)
+      .all<{ id: string }>()
+  );
+
+  const pendingUsers = pendingUsersRes.results ?? [];
+  if (pendingUsers.length === 0) {
+    return;
+  }
+
+  const db = drizzle(env.DB);
+  let generatedCount = 0;
+
+  for (const userRow of pendingUsers) {
+    const userId = userRow.id;
+    const [
+      userWorkBlocks,
+      userHabits,
+      userHabitLogs,
+      userTasks,
+      userCourses,
+      userEvaluations,
+    ] = await Promise.all([
+      db
+        .select()
+        .from(workBlocks)
+        .where(and(eq(workBlocks.userId, userId), isNull(workBlocks.deletedAt)))
+        .all(),
+      db
+        .select()
+        .from(habits)
+        .where(and(eq(habits.userId, userId), isNull(habits.deletedAt)))
+        .all(),
+      db
+        .select()
+        .from(habitLogs)
+        .where(and(eq(habitLogs.userId, userId), isNull(habitLogs.deletedAt)))
+        .all(),
+      db
+        .select()
+        .from(tasks)
+        .where(and(eq(tasks.userId, userId), isNull(tasks.deletedAt)))
+        .all(),
+      db
+        .select()
+        .from(universityCourses)
+        .where(
+          and(eq(universityCourses.userId, userId), isNull(universityCourses.deletedAt))
+        )
+        .all(),
+      db
+        .select()
+        .from(universityEvaluations)
+        .where(
+          and(
+            eq(universityEvaluations.userId, userId),
+            isNull(universityEvaluations.deletedAt)
+          )
+        )
+        .all(),
+    ]);
+
+    const computed = computeMonthlyReportSnapshot({
+      userId,
+      monthKey: dueCheck.monthKey,
+      asOfDateKey: localDateKey,
+      timeZone: DEFAULT_MONTHLY_REPORT_TIMEZONE,
+      workBlocks: userWorkBlocks,
+      habits: userHabits,
+      habitLogs: userHabitLogs,
+      tasks: userTasks,
+      universityCourses: userCourses,
+      universityEvaluations: userEvaluations,
+    });
+
+    const writeTimestamp = Date.now();
+    const record = {
+      id: computed.id,
+      userId: computed.userId,
+      monthKey: computed.monthKey,
+      cutoffDateKey: computed.cutoffDateKey,
+      workedHolidaysCount: computed.workedHolidaysCount,
+      eventsCount: computed.eventsCount,
+      habitsCompletionPercent: computed.habitsCompletionPercent,
+      habitsCompletedCount: computed.habitsCompletedCount,
+      habitsScheduledCount: computed.habitsScheduledCount,
+      evaluationsCompleted: computed.evaluationsCompleted,
+      evaluationsTotal: computed.evaluationsTotal,
+      remindersCompleted: computed.remindersCompleted,
+      remindersTotal: computed.remindersTotal,
+      summaryText: computed.summaryText,
+      detailsJson: computed.detailsJson,
+      generatedAt: writeTimestamp,
+      isDirty: false,
+      deletedAt: null,
+      createdAt: writeTimestamp,
+      updatedAt: writeTimestamp,
+    };
+
+    await db
+      .insert(monthlyReports)
+      .values(record)
+      .onConflictDoUpdate({
+        target: monthlyReports.id,
+        set: record,
+      });
+
+    generatedCount += 1;
+  }
+
+  logEvent('info', 'monthly_reports_cron_completed', {
+    monthKey: dueCheck.monthKey,
+    localDateKey,
+    generatedCount,
+  });
+}
+
 export default {
   fetch: app.fetch,
   async scheduled(
@@ -2123,6 +2436,22 @@ export default {
     env: CloudflareBindings,
     ctx: ExecutionContext
   ) {
-    ctx.waitUntil(processDueRemindersCron(env, controller.scheduledTime));
+    ctx.waitUntil(
+      Promise.allSettled([
+        processDueRemindersCron(env, controller.scheduledTime),
+        processMonthlyReportsCron(env, controller.scheduledTime),
+      ]).then((results) => {
+        for (const result of results) {
+          if (result.status === 'rejected') {
+            logEvent('error', 'scheduled_task_failed', {
+              message:
+                result.reason instanceof Error
+                  ? result.reason.message
+                  : String(result.reason ?? 'Unknown cron error'),
+            });
+          }
+        }
+      })
+    );
   },
 };

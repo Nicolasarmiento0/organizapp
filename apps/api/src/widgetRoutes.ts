@@ -23,6 +23,12 @@ import {
   isHabitScheduledOnDate,
   parseScheduledDays,
 } from '@organiza/shared/habitStreak';
+import { getChileHolidaysMapForRange } from '@organiza/shared/chileHolidays';
+import {
+  cleanShiftDisplayLabel,
+  resolveEffectiveEndDateKey,
+  resolveShiftInitial,
+} from '@organiza/shared/shiftInitials';
 import {
   generateSessionToken,
   hashToken,
@@ -180,11 +186,6 @@ function buildMonthGrid42Utc(
   }
 
   return cells;
-}
-
-function cleanShiftLabel(rawTitle: string): string {
-  const stripped = rawTitle.replace(/^Turno\s+/i, '').trim();
-  return stripped || rawTitle;
 }
 
 function resolveBlockColor(block: WorkBlockRecord): string {
@@ -631,11 +632,14 @@ export function registerWidgetRoutes(
       courseName?: string;
       time?: string | null;
       isFlagged?: boolean;
+      isMultiDay?: boolean;
+      endDateKey?: string | null;
       priorityWeight: number;
     }
 
     interface WidgetShiftInfo {
       label: string;
+      initial: string;
       color: string;
       kind: 'shift' | 'rest';
       startTime: string;
@@ -645,6 +649,7 @@ export function registerWidgetRoutes(
     const shiftByDate = new Map<string, WidgetShiftInfo>();
     const itemsByDate = new Map<string, WidgetDayItem[]>();
     const linkedTaskKeys = new Set<string>();
+    const holidaysByDate = getChileHolidaysMapForRange(firstGridKey, lastGridKey);
 
     const pushDayItem = (dateKey: string, item: WidgetDayItem) => {
       const list = itemsByDate.get(dateKey);
@@ -660,40 +665,57 @@ export function registerWidgetRoutes(
           days: new Set(parseScheduledDays(blk.recurrenceDays ?? '[1,2,3,4,5]')),
         });
       }
-      if (blk.dateKey < firstGridKey || blk.dateKey > lastGridKey) {
+      const effectiveEnd = resolveEffectiveEndDateKey(blk.dateKey, blk.endDateKey);
+      if (effectiveEnd < firstGridKey || blk.dateKey > lastGridKey) {
         continue;
       }
-      if (blk.linkedTaskId) {
-        linkedTaskKeys.add(`${blk.dateKey}:${blk.linkedTaskId}`);
-      }
 
-      if (blk.blockType === 'work_shift') {
-        shiftByDate.set(blk.dateKey, {
-          label: cleanShiftLabel(blk.title),
-          color: resolveBlockColor(blk),
-          kind: 'shift',
-          startTime: blk.startTime,
-          endTime: blk.endTime,
-        });
-      } else if (blk.blockType === 'break') {
-        if (!shiftByDate.has(blk.dateKey)) {
-          shiftByDate.set(blk.dateKey, {
-            label: 'Libre',
+      const isMultiDay = effectiveEnd > blk.dateKey;
+      const coveredKeys: string[] = isMultiDay
+        ? cells
+            .filter((cell) => cell.dateKey >= blk.dateKey && cell.dateKey <= effectiveEnd)
+            .map((cell) => cell.dateKey)
+        : [blk.dateKey];
+
+      for (const targetKey of coveredKeys) {
+        if (blk.linkedTaskId) {
+          linkedTaskKeys.add(`${targetKey}:${blk.linkedTaskId}`);
+        }
+
+        if (blk.blockType === 'work_shift') {
+          const cleanLabel = cleanShiftDisplayLabel(blk.title, 'shift');
+          shiftByDate.set(targetKey, {
+            label: cleanLabel,
+            initial: resolveShiftInitial(blk.title, 'shift'),
             color: resolveBlockColor(blk),
-            kind: 'rest',
+            kind: 'shift',
             startTime: blk.startTime,
             endTime: blk.endTime,
           });
+        } else if (blk.blockType === 'break') {
+          if (!shiftByDate.has(targetKey)) {
+            const cleanLabel = cleanShiftDisplayLabel(blk.title, 'rest');
+            shiftByDate.set(targetKey, {
+              label: cleanLabel,
+              initial: resolveShiftInitial(blk.title, 'rest'),
+              color: resolveBlockColor(blk),
+              kind: 'rest',
+              startTime: blk.startTime,
+              endTime: blk.endTime,
+            });
+          }
+        } else {
+          pushDayItem(targetKey, {
+            id: isMultiDay ? `blk-${blk.id}-${targetKey}` : `blk-${blk.id}`,
+            title: blk.title,
+            kind: 'event',
+            color: resolveBlockColor(blk),
+            time: blk.isAllDay || isMultiDay ? null : blk.startTime,
+            isMultiDay,
+            endDateKey: isMultiDay ? effectiveEnd : null,
+            priorityWeight: isMultiDay ? 2 : 4,
+          });
         }
-      } else {
-        pushDayItem(blk.dateKey, {
-          id: `blk-${blk.id}`,
-          title: blk.title,
-          kind: 'event',
-          color: resolveBlockColor(blk),
-          time: blk.isAllDay ? null : blk.startTime,
-          priorityWeight: 4,
-        });
       }
     }
 
@@ -706,13 +728,12 @@ export function registerWidgetRoutes(
           if (!rec.days.has(dow)) continue;
           if (rec.block.blockType === 'work_shift' || rec.block.blockType === 'break') {
             if (!shiftByDate.has(cell.dateKey)) {
+              const kind = rec.block.blockType === 'break' ? 'rest' : 'shift';
               shiftByDate.set(cell.dateKey, {
-                label:
-                  rec.block.blockType === 'break'
-                    ? 'Libre'
-                    : cleanShiftLabel(rec.block.title),
+                label: cleanShiftDisplayLabel(rec.block.title, kind),
+                initial: resolveShiftInitial(rec.block.title, kind),
                 color: resolveBlockColor(rec.block),
-                kind: rec.block.blockType === 'break' ? 'rest' : 'shift',
+                kind,
                 startTime: rec.block.startTime,
                 endTime: rec.block.endTime,
               });
@@ -799,9 +820,11 @@ export function registerWidgetRoutes(
     let monthRestDays = 0;
     let monthEvents = 0;
     let monthReminders = 0;
+    let monthHolidays = 0;
 
     const days = cells.map((cell) => {
       const shift = shiftByDate.get(cell.dateKey) ?? null;
+      const holiday = holidaysByDate.get(cell.dateKey) ?? null;
       const rawItems = itemsByDate.get(cell.dateKey) ?? [];
       rawItems.sort((a, b) => {
         if (a.priorityWeight !== b.priorityWeight) {
@@ -827,6 +850,7 @@ export function registerWidgetRoutes(
       if (cell.inCurrentMonth) {
         if (shift?.kind === 'shift') monthShifts += 1;
         if (shift?.kind === 'rest') monthRestDays += 1;
+        if (holiday) monthHolidays += 1;
         monthEvents += eventsCount;
         monthReminders += remindersCount;
       }
@@ -846,6 +870,14 @@ export function registerWidgetRoutes(
         inCurrentMonth: cell.inCurrentMonth,
         isToday: cell.isToday,
         shift,
+        holiday: holiday
+          ? {
+              name: holiday.name,
+              shortName: holiday.shortName,
+              irrenunciable: holiday.irrenunciable,
+              kind: holiday.kind,
+            }
+          : null,
         counts: {
           events: eventsCount,
           reminders: remindersCount,
@@ -860,6 +892,7 @@ export function registerWidgetRoutes(
 
     const todayCell = days.find((d) => d.dateKey === todayKey);
     const todayShift = shiftByDate.get(todayKey) ?? null;
+    const todayHoliday = todayCell?.holiday ?? null;
     const todayItems = todayCell?.items ?? [];
 
     return c.json({
@@ -872,6 +905,7 @@ export function registerWidgetRoutes(
       summary: {
         shifts: monthShifts,
         restDays: monthRestDays,
+        holidays: monthHolidays,
         events: monthEvents,
         reminders: monthReminders,
         universityEvaluations: monthUniCount,
@@ -880,6 +914,7 @@ export function registerWidgetRoutes(
       todayAgenda: {
         dateKey: todayKey,
         shift: todayShift,
+        holiday: todayHoliday,
         items: todayItems,
       },
       days,

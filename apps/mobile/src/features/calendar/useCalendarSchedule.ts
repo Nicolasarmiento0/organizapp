@@ -13,6 +13,16 @@ import type {
   WorkBlockType,
 } from '@organiza/shared/schema';
 import {
+  getChileHolidayForDate,
+  type ChileHoliday,
+} from '@organiza/shared/chileHolidays';
+import {
+  doesWorkBlockCoverDate,
+  normalizeMultiDayEndDateKey,
+  resolveEffectiveEndDateKey,
+  resolveShiftInitial,
+} from '@organiza/shared/shiftInitials';
+import {
   localStore,
   createLocalId,
   getTodayDateKey,
@@ -77,6 +87,10 @@ export interface DayActivityDots {
   hasUniversityDeadline: boolean;
   hasHabit: boolean;
   isRestDay: boolean;
+  shiftInitial?: string | null;
+  shiftColor?: string | null;
+  isHoliday?: boolean;
+  holidayShortName?: string | null;
 }
 
 export interface CalendarUniversityEvaluationItem {
@@ -124,6 +138,7 @@ export interface CreateWorkBlockInput {
   title: string;
   blockType?: WorkBlockType;
   dateKey?: string;
+  endDateKey?: string | null;
   startTime: string;
   endTime: string;
   isAllDay?: boolean;
@@ -140,6 +155,7 @@ export interface UpdateWorkBlockInput {
   title?: string;
   blockType?: WorkBlockType;
   dateKey?: string;
+  endDateKey?: string | null;
   startTime?: string;
   endTime?: string;
   isAllDay?: boolean;
@@ -207,13 +223,16 @@ export function insertWorkBlockOfflineFirst(
   input: CreateWorkBlockInput
 ): WorkBlockRecord {
   const now = nextMonotonicTimestamp();
-  const isAllDay = Boolean(input.isAllDay);
+  const dateKey = input.dateKey ?? getTodayDateKey();
+  const endDateKey = normalizeMultiDayEndDateKey(dateKey, input.endDateKey);
+  const isAllDay = Boolean(input.isAllDay || endDateKey);
   const record: WorkBlockRecord = {
     id: createLocalId(),
     userId: input.userId || localStore.getActiveUserId(),
     title: input.title.trim(),
     blockType: input.blockType ?? 'deep_work',
-    dateKey: input.dateKey ?? getTodayDateKey(),
+    dateKey,
+    endDateKey,
     startTime: isAllDay ? '00:00' : input.startTime,
     endTime: isAllDay ? '23:59' : input.endTime,
     isAllDay,
@@ -356,21 +375,72 @@ export function useCalendarSchedule(
   const {
     exactEventDates,
     restDates,
+    multiDayRanges,
+    shiftMetaByDate,
     recurringBlocks,
     reminderDates,
     scheduledHabitsWithSchedule,
   } = useMemo(() => {
     const evDates = new Set<string>();
     const rDates = new Set<string>();
+    const mdRanges: Array<{
+      startDate: string;
+      endDate: string;
+      blockType: WorkBlockType;
+      shiftInitial?: string;
+      shiftColor?: string;
+    }> = [];
+    const shiftMap = new Map<
+      string,
+      { initial: string; color: string; isRest: boolean }
+    >();
     const recBlocks: Array<{ block: WorkBlockRecord; days: Set<number> }> = [];
 
     for (const b of allWorkBlocks) {
       if (b.deletedAt) continue;
+      const effectiveEnd = resolveEffectiveEndDateKey(b.dateKey, b.endDateKey);
+      const isMulti = effectiveEnd > b.dateKey;
+
       if (b.blockType === 'break') {
         rDates.add(b.dateKey);
+        if (!shiftMap.has(b.dateKey)) {
+          shiftMap.set(b.dateKey, {
+            initial: resolveShiftInitial(b.title, 'rest'),
+            color: b.color || CALENDAR_COLORS.habitEmerald,
+            isRest: true,
+          });
+        }
       } else {
         evDates.add(b.dateKey);
+        if (b.blockType === 'work_shift') {
+          shiftMap.set(b.dateKey, {
+            initial: resolveShiftInitial(b.title, 'shift'),
+            color: b.color || CALENDAR_COLORS.shiftPurple,
+            isRest: false,
+          });
+        }
       }
+
+      if (isMulti) {
+        mdRanges.push({
+          startDate: b.dateKey,
+          endDate: effectiveEnd,
+          blockType: b.blockType,
+          shiftInitial:
+            b.blockType === 'work_shift'
+              ? resolveShiftInitial(b.title, 'shift')
+              : b.blockType === 'break'
+                ? resolveShiftInitial(b.title, 'rest')
+                : undefined,
+          shiftColor:
+            b.blockType === 'work_shift'
+              ? b.color || CALENDAR_COLORS.shiftPurple
+              : b.blockType === 'break'
+                ? b.color || CALENDAR_COLORS.habitEmerald
+                : undefined,
+        });
+      }
+
       if (b.isRecurring) {
         recBlocks.push({
           block: b,
@@ -399,6 +469,8 @@ export function useCalendarSchedule(
     return {
       exactEventDates: evDates,
       restDates: rDates,
+      multiDayRanges: mdRanges,
+      shiftMetaByDate: shiftMap,
       recurringBlocks: recBlocks,
       reminderDates: remDates,
       scheduledHabitsWithSchedule: habitsWithDef,
@@ -440,8 +512,36 @@ export function useCalendarSchedule(
   const getDayActivityDots = useCallback(
     (dateKey: string): DayActivityDots => {
       const dow = getDayOfWeekFromDateKey(dateKey);
+      let hasMultiEvent = false;
+      let hasMultiRest = false;
+      let shiftMeta = shiftMetaByDate.get(dateKey) ?? null;
+
+      for (const range of multiDayRanges) {
+        if (dateKey < range.startDate || dateKey > range.endDate) continue;
+        if (range.blockType === 'break') {
+          hasMultiRest = true;
+          if (!shiftMeta && range.shiftInitial && range.shiftColor) {
+            shiftMeta = {
+              initial: range.shiftInitial,
+              color: range.shiftColor,
+              isRest: true,
+            };
+          }
+        } else {
+          hasMultiEvent = true;
+          if (range.blockType === 'work_shift' && range.shiftInitial && range.shiftColor) {
+            shiftMeta = {
+              initial: range.shiftInitial,
+              color: range.shiftColor,
+              isRest: false,
+            };
+          }
+        }
+      }
+
       const hasEvent =
         exactEventDates.has(dateKey) ||
+        hasMultiEvent ||
         recurringBlocks.some(
           (entry) =>
             entry.block.dateKey <= dateKey && entry.days.has(dow)
@@ -458,13 +558,38 @@ export function useCalendarSchedule(
           }
         }
       }
-      const isRestDay = restDates.has(dateKey);
+      const isRestDay = restDates.has(dateKey) || hasMultiRest;
       const hasHabit =
         isRestDay ||
         scheduledHabitsWithSchedule.some(
           (h) =>
             !isHabitPausedOnDate(h, dateKey) && isHabitScheduledOnDate(h, dateKey)
         );
+
+      if (!shiftMeta) {
+        for (const entry of recurringBlocks) {
+          if (entry.block.dateKey <= dateKey && entry.days.has(dow)) {
+            if (entry.block.blockType === 'work_shift') {
+              shiftMeta = {
+                initial: resolveShiftInitial(entry.block.title, 'shift'),
+                color: entry.block.color || CALENDAR_COLORS.shiftPurple,
+                isRest: false,
+              };
+              break;
+            }
+            if (entry.block.blockType === 'break') {
+              shiftMeta = {
+                initial: resolveShiftInitial(entry.block.title, 'rest'),
+                color: entry.block.color || CALENDAR_COLORS.habitEmerald,
+                isRest: true,
+              };
+            }
+          }
+        }
+      }
+
+      const holiday = getChileHolidayForDate(dateKey);
+
       return {
         hasEvent,
         hasReminder,
@@ -472,11 +597,17 @@ export function useCalendarSchedule(
         hasUniversityDeadline,
         hasHabit,
         isRestDay,
+        shiftInitial: shiftMeta?.initial ?? null,
+        shiftColor: shiftMeta?.color ?? null,
+        isHoliday: Boolean(holiday),
+        holidayShortName: holiday?.shortName ?? null,
       };
     },
     [
       exactEventDates,
       restDates,
+      multiDayRanges,
+      shiftMetaByDate,
       recurringBlocks,
       reminderDates,
       pendingUniversityEvalRanges,
@@ -484,14 +615,21 @@ export function useCalendarSchedule(
     ]
   );
 
+  const selectedHoliday = useMemo<ChileHoliday | null>(
+    () => getChileHolidayForDate(selectedDateKey),
+    [selectedDateKey]
+  );
+
   const upcomingRestPeriods = useMemo<RestPeriodWindow[]>(
     () => computeRestPeriodsFromBlocks(allWorkBlocks, todayKey),
     [allWorkBlocks, todayKey]
   );
 
-  // Bloques activos del día seleccionado
+  // Bloques activos del día seleccionado (incluye bloques multi-día que cubren la fecha)
   const blocks = useMemo<WorkBlockRecord[]>(() => {
-    const exact = allWorkBlocks.filter((b) => b.dateKey === selectedDateKey);
+    const exact = allWorkBlocks.filter((b) =>
+      doesWorkBlockCoverDate(b, selectedDateKey)
+    );
     const exactIds = new Set(exact.map((b) => b.id));
     const dow = getDayOfWeekFromDateKey(selectedDateKey);
 
@@ -834,9 +972,16 @@ export function useCalendarSchedule(
       const existing = localStore.getWorkBlockById(blockId);
       if (!existing) return;
 
-      const nextIsAllDay =
-        patch.isAllDay !== undefined ? patch.isAllDay : Boolean(existing.isAllDay);
       const nextDateKey = patch.dateKey ?? existing.dateKey;
+      const nextEndDateKey = normalizeMultiDayEndDateKey(
+        nextDateKey,
+        patch.endDateKey !== undefined ? patch.endDateKey : existing.endDateKey
+      );
+      const nextIsAllDay = nextEndDateKey
+        ? true
+        : patch.isAllDay !== undefined
+          ? patch.isAllDay
+          : Boolean(existing.isAllDay);
       const nextStartTime = nextIsAllDay
         ? '00:00'
         : patch.startTime ?? existing.startTime;
@@ -860,6 +1005,7 @@ export function useCalendarSchedule(
 
       const scheduleChanged =
         nextDateKey !== existing.dateKey ||
+        nextEndDateKey !== (existing.endDateKey ?? null) ||
         nextStartTime !== existing.startTime ||
         nextIsAllDay !== Boolean(existing.isAllDay) ||
         nextAlert !== existing.alertMinutesBefore ||
@@ -874,6 +1020,7 @@ export function useCalendarSchedule(
         title: nextTitle,
         blockType: patch.blockType ?? existing.blockType,
         dateKey: nextDateKey,
+        endDateKey: nextEndDateKey,
         startTime: nextStartTime,
         endTime: nextEndTime,
         isAllDay: nextIsAllDay,
@@ -1361,6 +1508,7 @@ export function useCalendarSchedule(
             title: slot.title.trim() || 'Turno',
             blockType: 'work_shift',
             dateKey,
+            endDateKey: null,
             startTime: slot.startTime,
             endTime: slot.endTime,
             isAllDay: false,
@@ -1390,6 +1538,7 @@ export function useCalendarSchedule(
             title: `${config.rest.title.trim() || 'Día Libre'} (${restDayIndex}/4)`,
             blockType: 'break',
             dateKey,
+            endDateKey: null,
             startTime: '00:00',
             endTime: '23:59',
             isAllDay: true,
@@ -1583,6 +1732,7 @@ export function useCalendarSchedule(
     nowDate,
     nowMinutes,
     selectedDateKey,
+    selectedHoliday,
     setSelectedDateKey: handleSelectDateKey,
     calendarMonth,
     goToPrevMonth,

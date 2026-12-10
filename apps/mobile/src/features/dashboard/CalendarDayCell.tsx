@@ -226,6 +226,9 @@ export interface WeekDayLensPillProps {
     hasUniversity?: boolean;
     hasUniversityDeadline?: boolean;
     hasHabit?: boolean;
+    shiftInitial?: string | null;
+    shiftColor?: string | null;
+    isHoliday?: boolean;
   };
   pillWidth?: number;
   onSelect: (dateKey: string) => void;
@@ -368,13 +371,33 @@ export const WeekDayLensPill: React.FC<WeekDayLensPillProps> = React.memo(
             />
           </Animated.View>
 
+          {activityDots?.shiftInitial ? (
+            <View
+              pointerEvents="none"
+              style={[
+                styles.weekShiftBadge,
+                {
+                  backgroundColor: isSelected
+                    ? 'rgba(255, 255, 255, 0.24)'
+                    : activityDots.shiftColor || '#7C3AED',
+                },
+              ]}
+            >
+              <Text style={styles.weekShiftBadgeText}>
+                {activityDots.shiftInitial}
+              </Text>
+            </View>
+          ) : null}
+
           <Text
             style={[
               styles.weekDayShortText,
               {
                 color: isSelected
                   ? 'rgba(255,255,255,0.85)'
-                  : theme.textSecondary,
+                  : activityDots?.isHoliday
+                    ? '#EF4444'
+                    : theme.textSecondary,
               },
             ]}
           >
@@ -383,7 +406,13 @@ export const WeekDayLensPill: React.FC<WeekDayLensPillProps> = React.memo(
           <Text
             style={[
               styles.weekDayNumText,
-              { color: isSelected ? '#FFFFFF' : theme.textPrimary },
+              {
+                color: isSelected
+                  ? '#FFFFFF'
+                  : activityDots?.isHoliday
+                    ? '#EF4444'
+                    : theme.textPrimary,
+              },
             ]}
           >
             {dayNum}
@@ -591,6 +620,24 @@ const styles = StyleSheet.create({
     width: 5,
     height: 5,
     borderRadius: 2.5,
+  },
+  weekShiftBadge: {
+    position: 'absolute',
+    top: 4,
+    right: 4,
+    minWidth: 14,
+    height: 14,
+    paddingHorizontal: 3,
+    borderRadius: 4,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 3,
+  },
+  weekShiftBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 8.5,
+    fontWeight: '800',
+    lineHeight: 10,
   },
 });
 

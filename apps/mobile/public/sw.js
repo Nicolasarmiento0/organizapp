@@ -1,4 +1,4 @@
-const CACHE_NAME = 'organiza-pwa-v4';
+const CACHE_NAME = 'organiza-pwa-v5';
 
 self.addEventListener('install', () => {
   self.skipWaiting();

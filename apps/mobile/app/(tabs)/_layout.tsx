@@ -41,6 +41,7 @@ import {
 import { useTheme } from '../../src/theme/ThemeContext';
 import { LiquidGlassCard } from '../../src/components/glass/LiquidGlassCard';
 import { AppLogo } from '../../src/components/brand/AppLogo';
+import { WebTopNavbar } from '../../src/components/layout/WebTopNavbar';
 import {
   LiquidGlassRailCapsule,
   type RailCapsuleItem,
@@ -922,6 +923,8 @@ function FloatingLiquidGlassDock({
 function TabsShellContent() {
   const { width } = useWindowDimensions();
   const isDesktop = width >= 860;
+  const useWebTopNav = Platform.OS === 'web' && isDesktop;
+  const useNativeSideRail = Platform.OS !== 'web' && isDesktop;
   const insets = useSafeAreaInsets();
   const pathname = usePathname();
   const { theme } = useTheme();
@@ -950,11 +953,19 @@ function TabsShellContent() {
         styles.shellContainer,
         {
           backgroundColor: theme.canvas,
-          flexDirection: isDesktop ? 'row' : 'column',
+          flexDirection: useNativeSideRail ? 'row' : 'column',
         },
       ]}
     >
-      {isDesktop ? (
+      {useWebTopNav ? (
+        <WebTopNavbar
+          userName={session?.user?.name}
+          userEmail={session?.user?.email}
+          hasSession={Boolean(session?.user)}
+        />
+      ) : null}
+
+      {useNativeSideRail ? (
         <DesktopIconRail
           userName={session?.user?.name}
           userEmail={session?.user?.email}

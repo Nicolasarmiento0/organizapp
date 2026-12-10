@@ -16,6 +16,11 @@ import type {
   WorkBlockRecord,
 } from '@organiza/shared/schema';
 import {
+  countInclusiveDateSpanDays,
+  isMultiDayWorkBlock,
+  resolveEffectiveEndDateKey,
+} from '@organiza/shared/shiftInitials';
+import {
   AlarmSleep,
   ArrowRight,
   Calendar,
@@ -100,6 +105,7 @@ export default function CalendarScheduleScreen() {
   const {
     nowMinutes,
     selectedDateKey,
+    selectedHoliday,
     setSelectedDateKey,
     calendarMonth,
     goToPrevMonth,
@@ -245,6 +251,8 @@ export default function CalendarScheduleScreen() {
       id?: string;
       title: string;
       blockType: WorkBlockRecord['blockType'];
+      dateKey: string;
+      endDateKey: string | null;
       startTime: string;
       endTime: string;
       isAllDay: boolean;
@@ -252,10 +260,16 @@ export default function CalendarScheduleScreen() {
       color: string | null;
       locationOrLink: string;
     }) => {
+      const spanDays = payload.endDateKey
+        ? countInclusiveDateSpanDays(payload.dateKey, payload.endDateKey)
+        : 1;
+
       if (payload.id) {
         updateWorkBlock(payload.id, {
           title: payload.title,
           blockType: payload.blockType,
+          dateKey: payload.dateKey,
+          endDateKey: payload.endDateKey,
           startTime: payload.startTime,
           endTime: payload.endTime,
           isAllDay: payload.isAllDay,
@@ -263,12 +277,17 @@ export default function CalendarScheduleScreen() {
           color: payload.color,
           locationOrLink: payload.locationOrLink,
         });
-        showToast('Bloque actualizado');
+        showToast(
+          spanDays > 1
+            ? `Evento actualizado · ${spanDays} días`
+            : 'Bloque actualizado'
+        );
       } else {
         addWorkBlock({
           title: payload.title,
           blockType: payload.blockType,
-          dateKey: selectedDateKey,
+          dateKey: payload.dateKey,
+          endDateKey: payload.endDateKey,
           startTime: payload.startTime,
           endTime: payload.endTime,
           isAllDay: payload.isAllDay,
@@ -276,17 +295,26 @@ export default function CalendarScheduleScreen() {
           color: payload.color,
           locationOrLink: payload.locationOrLink,
         });
+        if (payload.dateKey !== selectedDateKey) {
+          setSelectedDateKey(payload.dateKey);
+        }
         const alertMeta = ALERT_OPTIONS.find(
           (a) => a.value === payload.alertMinutesBefore
         );
-        if (!payload.isAllDay && payload.alertMinutesBefore !== null && alertMeta) {
+        if (spanDays > 1) {
+          showToast(`Agendado · ${spanDays} días`);
+        } else if (
+          !payload.isAllDay &&
+          payload.alertMinutesBefore !== null &&
+          alertMeta
+        ) {
           showToast(`Agendado · Alerta ${alertMeta.shortLabel.toLowerCase()}`);
         } else {
           showToast('Bloque agendado');
         }
       }
     },
-    [addWorkBlock, selectedDateKey, showToast, updateWorkBlock]
+    [addWorkBlock, selectedDateKey, setSelectedDateKey, showToast, updateWorkBlock]
   );
 
   const handleMoveBlock = useCallback(
@@ -448,6 +476,9 @@ export default function CalendarScheduleScreen() {
 
   const daySummaryText = useMemo(() => {
     const parts: string[] = [];
+    if (selectedHoliday) {
+      parts.push(`Feriado: ${selectedHoliday.shortName}`);
+    }
     parts.push(`${blocks.length} ${blocks.length === 1 ? 'bloque' : 'bloques'}`);
     if (allDayUniversityEvaluations.length > 0) {
       parts.push(
@@ -466,6 +497,7 @@ export default function CalendarScheduleScreen() {
     allDayUniversityEvaluations.length,
     anchoredHabits.length,
     blocks.length,
+    selectedHoliday,
   ]);
 
   const monthPreviewBlocks = useMemo(
@@ -480,6 +512,7 @@ export default function CalendarScheduleScreen() {
       todayKey={todayKey}
       nowMinutes={nowMinutes}
       liveNextUp={liveNextUp}
+      holiday={selectedHoliday}
       allDayBlocks={allDayBlocks}
       allDayReminders={allDayReminders}
       allDayUniversityEvaluations={allDayUniversityEvaluations}
@@ -691,6 +724,66 @@ export default function CalendarScheduleScreen() {
                     />
                   </Pressable>
                 </View>
+
+                {selectedHoliday ? (
+                  <View
+                    style={[
+                      styles.dayPreviewRow,
+                      {
+                        backgroundColor: isDark
+                          ? 'rgba(239, 68, 68, 0.16)'
+                          : 'rgba(239, 68, 68, 0.08)',
+                        borderColor: isDark
+                          ? 'rgba(248, 113, 113, 0.4)'
+                          : 'rgba(220, 38, 38, 0.28)',
+                      },
+                    ]}
+                  >
+                    <Flag
+                      size={14}
+                      color={isDark ? '#FDA4AF' : '#DC2626'}
+                      strokeWidth={2.2}
+                    />
+                    <Text
+                      style={[
+                        styles.dayPreviewRowTitle,
+                        { color: isDark ? '#FECDD3' : '#991B1B' },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {selectedHoliday.name}
+                    </Text>
+                    <View
+                      style={[
+                        styles.dayPreviewTimePill,
+                        {
+                          backgroundColor: selectedHoliday.irrenunciable
+                            ? '#DC2626'
+                            : isDark
+                              ? 'rgba(248, 113, 113, 0.24)'
+                              : 'rgba(220, 38, 38, 0.14)',
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.dayPreviewTimeText,
+                          {
+                            color: selectedHoliday.irrenunciable
+                              ? '#FFFFFF'
+                              : isDark
+                                ? '#FECDD3'
+                                : '#B91C1C',
+                          },
+                        ]}
+                      >
+                        {selectedHoliday.irrenunciable
+                          ? 'Irrenunciable'
+                          : 'Feriado CL'}
+                      </Text>
+                    </View>
+                  </View>
+                ) : null}
 
                 {totalPreviewItems === 0 ? (
                   <Pressable
@@ -908,11 +1001,21 @@ export default function CalendarScheduleScreen() {
 
                     {/* 3. Bloques y turnos programados del día */}
                     {previewBlocks.map((blk) => {
-                      const timeText = blk.isAllDay
-                        ? 'Todo el día'
-                        : blk.isOvernightContinuation
-                          ? `00:00–${blk.endTime}`
-                          : `${blk.startTime}–${blk.endTime}`;
+                      const isMulti = isMultiDayWorkBlock(blk);
+                      const effEnd = resolveEffectiveEndDateKey(
+                        blk.dateKey,
+                        blk.endDateKey
+                      );
+                      const spanDays = isMulti
+                        ? countInclusiveDateSpanDays(blk.dateKey, effEnd)
+                        : 1;
+                      const timeText = isMulti
+                        ? `${formatShortDateEs(blk.dateKey)} – ${formatShortDateEs(effEnd)} · ${spanDays}d`
+                        : blk.isAllDay
+                          ? 'Todo el día'
+                          : blk.isOvernightContinuation
+                            ? `00:00–${blk.endTime}`
+                            : `${blk.startTime}–${blk.endTime}`;
                       return (
                         <Pressable
                           key={

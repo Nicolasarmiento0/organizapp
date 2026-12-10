@@ -9,6 +9,7 @@ import type {
   NotePageRecord,
   UniversityCourseRecord,
   UniversityEvaluationRecord,
+  MonthlyReportRecord,
   SyncChangeset,
   SyncBatchResponse,
 } from '@organiza/shared/schema';
@@ -193,6 +194,12 @@ export interface LocalDatabaseEngine {
     id: string,
     patch: Partial<UniversityEvaluationRecord>
   ): void;
+
+  getMonthlyReports(): MonthlyReportRecord[];
+  getMonthlyReportById(id: string): MonthlyReportRecord | undefined;
+  getMonthlyReportByMonth(monthKey: string): MonthlyReportRecord | undefined;
+  upsertMonthlyReport(record: MonthlyReportRecord): void;
+  updateMonthlyReport(id: string, patch: Partial<MonthlyReportRecord>): void;
 
   getDirtyChangeset(): SyncChangeset;
   countDirtyRecords(): number;

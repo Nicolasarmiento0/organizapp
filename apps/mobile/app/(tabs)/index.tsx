@@ -53,8 +53,11 @@ import { useQuickCapture } from '../../src/components/glass/QuickCaptureContext'
 import { useAccountSheet } from '../../src/components/auth/AccountSheet';
 import {
   MiniCalendarBento,
+  MonthlyReportBento,
+  MonthlyReportDetailModal,
   ProgressRing,
   useDashboardData,
+  useMonthlyReports,
 } from '../../src/features/dashboard';
 import {
   AnimatedBadgeMedallion,
@@ -215,6 +218,7 @@ export default function DashboardBentoScreen() {
   const { width } = useWindowDimensions();
   const isDesktop = width >= 960;
   const hasDesktopRail = width >= 860;
+  const hasWebTopNav = Platform.OS === 'web' && hasDesktopRail;
   const isTabletOrWide = width >= 640;
 
   const { theme } = useTheme();
@@ -248,9 +252,22 @@ export default function DashboardBentoScreen() {
     toggleTask,
   } = useDashboardData(activeUserId);
 
+  const {
+    reports: monthlyReports,
+    selectedReport: selectedMonthlyReport,
+    selectedDetails: selectedMonthlyDetails,
+    canGoPrev: canGoPrevMonthlyReport,
+    canGoNext: canGoNextMonthlyReport,
+    nextReportInfo: nextMonthlyReportInfo,
+    goToPrevReport: goToPrevMonthlyReport,
+    goToNextReport: goToNextMonthlyReport,
+    selectReportMonth: selectMonthlyReportMonth,
+  } = useMonthlyReports(activeUserId);
+
   const [searchQuery, setSearchQuery] = useState('');
   const [activityFilter, setActivityFilter] = useState<ActivityFilter>('all');
   const [dayPickerHabitId, setDayPickerHabitId] = useState<string | null>(null);
+  const [monthlyReportDetailOpen, setMonthlyReportDetailOpen] = useState(false);
   const dayPickerHabit = useMemo(
     () => allEnrichedHabits.find((h) => h.id === dayPickerHabitId) ?? null,
     [allEnrichedHabits, dayPickerHabitId]
@@ -478,53 +495,55 @@ export default function DashboardBentoScreen() {
               </Text>
             </Pressable>
 
-            {/* En móvil, Cuenta y Tema viven en el orbe Liquid Glass global junto al dock */}
+            {/* En móvil, Cuenta y Tema viven en el orbe Liquid Glass global junto al dock; en Web escritorio, Cuenta vive en WebTopNavbar */}
             {hasDesktopRail ? (
               <>
-                {/* Píldora de Cuenta / Perfil */}
-                <LiquidGlassBubble
-                  variant="pill"
-                  borderRadius={radii.pill}
-                  onPress={openAccountSheet}
-                  accessibilityLabel="Abrir cuenta y perfil"
-                  surfaceStyle={[
-                    styles.accountPillSurface,
-                    {
-                      backgroundColor: theme.card,
-                      borderColor: isAuthenticated
-                        ? theme.glassBorderStrong
-                        : theme.glassBorder,
-                    },
-                  ]}
-                  contentStyle={styles.accountPill}
-                >
-                  {isAuthenticated ? (
-                    <View
-                      style={[
-                        styles.miniAvatar,
-                        { backgroundColor: theme.accentPrimary },
-                      ]}
-                    >
-                      <Text
+                {!hasWebTopNav ? (
+                  /* Píldora de Cuenta / Perfil (solo tablet nativa con rail lateral) */
+                  <LiquidGlassBubble
+                    variant="pill"
+                    borderRadius={radii.pill}
+                    onPress={openAccountSheet}
+                    accessibilityLabel="Abrir cuenta y perfil"
+                    surfaceStyle={[
+                      styles.accountPillSurface,
+                      {
+                        backgroundColor: theme.card,
+                        borderColor: isAuthenticated
+                          ? theme.glassBorderStrong
+                          : theme.glassBorder,
+                      },
+                    ]}
+                    contentStyle={styles.accountPill}
+                  >
+                    {isAuthenticated ? (
+                      <View
                         style={[
-                          styles.miniAvatarText,
-                          { color: theme.accentPrimaryText },
+                          styles.miniAvatar,
+                          { backgroundColor: theme.accentPrimary },
                         ]}
                       >
-                        {userInitials}
-                      </Text>
-                    </View>
-                  ) : (
-                    <User size={14} color={theme.textSecondary} strokeWidth={2} />
-                  )}
-                  <Text
-                    style={[styles.accountPillText, { color: theme.textPrimary }]}
-                    numberOfLines={1}
-                    ellipsizeMode="tail"
-                  >
-                    {isAuthenticated ? firstName : 'Iniciar sesión'}
-                  </Text>
-                </LiquidGlassBubble>
+                        <Text
+                          style={[
+                            styles.miniAvatarText,
+                            { color: theme.accentPrimaryText },
+                          ]}
+                        >
+                          {userInitials}
+                        </Text>
+                      </View>
+                    ) : (
+                      <User size={14} color={theme.textSecondary} strokeWidth={2} />
+                    )}
+                    <Text
+                      style={[styles.accountPillText, { color: theme.textPrimary }]}
+                      numberOfLines={1}
+                      ellipsizeMode="tail"
+                    >
+                      {isAuthenticated ? firstName : 'Iniciar sesión'}
+                    </Text>
+                  </LiquidGlassBubble>
+                ) : null}
 
                 {/* Botón CTA + Nuevo */}
                 <LiquidGlassBubble
@@ -828,6 +847,20 @@ export default function DashboardBentoScreen() {
             />
           </View>
         </View>
+
+        {/* 2b. REPORTE MENSUAL (INFORMACIÓN RELEVANTE · CORTE DÍA 30 / 28 FEB) */}
+        <MonthlyReportBento
+          reports={monthlyReports}
+          selectedReport={selectedMonthlyReport}
+          selectedDetails={selectedMonthlyDetails}
+          canGoPrev={canGoPrevMonthlyReport}
+          canGoNext={canGoNextMonthlyReport}
+          nextReportInfo={nextMonthlyReportInfo}
+          onPrevMonth={goToPrevMonthlyReport}
+          onNextMonth={goToNextMonthlyReport}
+          onSelectMonth={selectMonthlyReportMonth}
+          onOpenDetail={() => setMonthlyReportDetailOpen(true)}
+        />
 
         {/* 3. FILA BENTO 2: HÁBITOS + PREMIOS | ACTIVIDADES + NOTAS */}
         <View
@@ -1512,6 +1545,19 @@ export default function DashboardBentoScreen() {
         todayKey={todayKey}
         onClose={() => setDayPickerHabitId(null)}
         onToggleDate={toggleBinaryHabitForDate}
+      />
+
+      <MonthlyReportDetailModal
+        visible={monthlyReportDetailOpen}
+        reports={monthlyReports}
+        selectedReport={selectedMonthlyReport}
+        selectedDetails={selectedMonthlyDetails}
+        canGoPrev={canGoPrevMonthlyReport}
+        canGoNext={canGoNextMonthlyReport}
+        onPrevMonth={goToPrevMonthlyReport}
+        onNextMonth={goToNextMonthlyReport}
+        onSelectMonth={selectMonthlyReportMonth}
+        onClose={() => setMonthlyReportDetailOpen(false)}
       />
     </PlatformSafeAreaView>
   );
