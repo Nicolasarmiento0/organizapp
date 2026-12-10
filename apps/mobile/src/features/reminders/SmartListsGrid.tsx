@@ -208,12 +208,14 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   cardWrapperCompact: {
-    width: '48.7%',
+    width: '48%',
     flexGrow: 1,
+    minWidth: 132,
   },
   cardWrapperWide: {
     width: '18.6%',
     flexGrow: 1,
+    minWidth: 0,
   },
   cardPressed: {
     opacity: 0.9,
@@ -239,6 +241,7 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   countText: {
     fontSize: 25,
@@ -253,6 +256,7 @@ const styles = StyleSheet.create({
   },
   labelsWrap: {
     flex: 1,
+    minWidth: 0,
     gap: 1,
   },
   cardTitle: {
@@ -268,6 +272,7 @@ const styles = StyleSheet.create({
     height: 7,
     borderRadius: radii.pill,
     marginBottom: 4,
+    flexShrink: 0,
   },
 });
 

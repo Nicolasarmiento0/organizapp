@@ -138,7 +138,11 @@ export const UniversityCourseColumn: React.FC<UniversityCourseColumnProps> = ({
         ]}
       >
         <Plus size={14} color={palette.pillText} strokeWidth={2.2} />
-        <Text style={[styles.addItemText, { color: palette.pillText }]}>
+        <Text
+          style={[styles.addItemText, { color: palette.pillText }]}
+          numberOfLines={1}
+          ellipsizeMode="tail"
+        >
           Nuevo/a item
         </Text>
       </Pressable>
@@ -163,6 +167,9 @@ const styles = StyleSheet.create({
   },
   coursePill: {
     flexShrink: 1,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 8,
@@ -171,6 +178,8 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     fontWeight: '700',
     letterSpacing: 0.1,
+    flexShrink: 1,
+    minWidth: 0,
   },
   headerActions: {
     flexDirection: 'row',
@@ -189,6 +198,7 @@ const styles = StyleSheet.create({
     borderRadius: radii.pill,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   cardsStack: {
     gap: 8,
@@ -214,10 +224,15 @@ const styles = StyleSheet.create({
     paddingVertical: 9,
     borderRadius: 10,
     borderWidth: 1,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   addItemText: {
     fontSize: 12.5,
     fontWeight: '600',
+    flexShrink: 1,
+    minWidth: 0,
   },
 });
 

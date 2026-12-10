@@ -34,6 +34,10 @@ import {
   getDescendantIds,
   getNoteDisplayTitle,
 } from './noteTree';
+import {
+  webModalBackdropSafeStyle,
+  webVerticalScrollStyle,
+} from '../../utils/webSafeArea';
 
 export interface NoteIconPickerModalProps {
   visible: boolean;
@@ -84,7 +88,10 @@ export const NoteIconPickerModal: React.FC<NoteIconPickerModalProps> = ({
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <Pressable style={styles.backdrop} onPress={onClose}>
+      <Pressable
+        style={[styles.backdrop, webModalBackdropSafeStyle]}
+        onPress={onClose}
+      >
         <Pressable style={styles.sheetWrap} onPress={(e) => e.stopPropagation()}>
           <LiquidGlassCard variant="floating" style={[styles.card, shadows.floatingDock]}>
             <View style={styles.headerRow}>
@@ -169,7 +176,7 @@ export const NoteIconPickerModal: React.FC<NoteIconPickerModalProps> = ({
             </ScrollView>
 
             <ScrollView
-              style={styles.iconGridScroll}
+              style={[styles.iconGridScroll, webVerticalScrollStyle]}
               contentContainerStyle={styles.iconGrid}
               showsVerticalScrollIndicator={Platform.OS === 'web'}
               keyboardShouldPersistTaps="handled"
@@ -258,11 +265,14 @@ export const NoteMoveModal: React.FC<NoteMoveModalProps> = ({
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <Pressable style={styles.backdrop} onPress={onClose}>
+      <Pressable
+        style={[styles.backdrop, webModalBackdropSafeStyle]}
+        onPress={onClose}
+      >
         <Pressable style={styles.sheetWrap} onPress={(e) => e.stopPropagation()}>
           <LiquidGlassCard variant="floating" style={[styles.card, shadows.floatingDock]}>
             <View style={styles.headerRow}>
-              <View style={{ flex: 1 }}>
+              <View style={styles.headerTextCol}>
                 <Text style={[styles.title, { color: theme.textPrimary }]}>
                   Mover página
                 </Text>
@@ -278,7 +288,10 @@ export const NoteMoveModal: React.FC<NoteMoveModalProps> = ({
               </Pressable>
             </View>
 
-            <ScrollView style={styles.listScroll} contentContainerStyle={styles.listContent}>
+            <ScrollView
+              style={[styles.listScroll, webVerticalScrollStyle]}
+              contentContainerStyle={styles.listContent}
+            >
               <Pressable
                 onPress={() => {
                   onMove(null);
@@ -396,13 +409,16 @@ export const NoteTrashModal: React.FC<NoteTrashModalProps> = ({
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <Pressable style={styles.backdrop} onPress={onClose}>
+      <Pressable
+        style={[styles.backdrop, webModalBackdropSafeStyle]}
+        onPress={onClose}
+      >
         <Pressable style={styles.sheetWrap} onPress={(e) => e.stopPropagation()}>
           <LiquidGlassCard variant="floating" style={[styles.card, shadows.floatingDock]}>
             <View style={styles.headerRow}>
               <View style={styles.headerLeft}>
                 <Trash2 size={18} color={theme.accentPrimaryLink} />
-                <View>
+                <View style={styles.headerTextCol}>
                   <Text style={[styles.title, { color: theme.textPrimary }]}>
                     Papelera de Notas
                   </Text>
@@ -416,7 +432,10 @@ export const NoteTrashModal: React.FC<NoteTrashModalProps> = ({
               </Pressable>
             </View>
 
-            <ScrollView style={styles.listScroll} contentContainerStyle={styles.listContent}>
+            <ScrollView
+              style={[styles.listScroll, webVerticalScrollStyle]}
+              contentContainerStyle={styles.listContent}
+            >
               {deletedPages.length === 0 ? (
                 <Text style={[styles.emptyTrash, { color: theme.textMuted }]}>
                   La papelera está vacía.
@@ -465,6 +484,8 @@ export const NoteTrashModal: React.FC<NoteTrashModalProps> = ({
                             styles.restoreText,
                             { color: theme.accentPrimaryLink },
                           ]}
+                          numberOfLines={1}
+                          ellipsizeMode="tail"
                         >
                           Restaurar
                         </Text>
@@ -508,6 +529,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.sm,
     flex: 1,
+    minWidth: 0,
+  },
+  headerTextCol: {
+    flex: 1,
+    minWidth: 0,
   },
   title: {
     fontSize: 17,
@@ -529,7 +555,8 @@ const styles = StyleSheet.create({
   },
   searchInput: {
     flex: 1,
-    fontSize: 13,
+    minWidth: 0,
+    fontSize: Platform.OS === 'web' ? 16 : 13,
     paddingVertical: 2,
   },
   categoryStrip: {
@@ -560,7 +587,9 @@ const styles = StyleSheet.create({
     paddingBottom: 2,
   },
   iconTile: {
-    width: '23.2%',
+    width: '23%',
+    minWidth: 0,
+    overflow: 'hidden',
     paddingVertical: 11,
     paddingHorizontal: 6,
     borderRadius: radii.md,
@@ -595,6 +624,7 @@ const styles = StyleSheet.create({
   },
   destTitle: {
     flex: 1,
+    minWidth: 0,
     fontSize: 13,
     fontWeight: '600',
   },
@@ -615,10 +645,16 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     borderRadius: radii.pill,
     borderWidth: 1,
+    flexShrink: 0,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   restoreText: {
     fontSize: 11,
     fontWeight: '700',
+    flexShrink: 1,
+    minWidth: 0,
   },
   emptyTrash: {
     fontSize: 13,

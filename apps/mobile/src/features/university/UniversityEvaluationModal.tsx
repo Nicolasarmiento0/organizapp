@@ -38,6 +38,10 @@ import {
   typography,
 } from '../../theme/tokens';
 import { useTheme } from '../../theme/ThemeContext';
+import {
+  webModalBackdropSafeStyle,
+  webVerticalScrollStyle,
+} from '../../utils/webSafeArea';
 import { getTodayDateKey } from '../../db/client';
 import {
   MONTHS_TITLE_ES,
@@ -136,7 +140,6 @@ export const UniversityEvaluationModal: React.FC<
   const insets = useSafeAreaInsets();
   const isEditing = Boolean(evaluation);
   const isVeryNarrow = windowWidth < 330;
-  const isCompactWeb = Platform.OS === 'web' && windowWidth < 768;
   const todayKey = getTodayDateKey();
 
   const topBackdropPad = Math.max(insets.top + 8, spacing.md);
@@ -503,6 +506,7 @@ export const UniversityEvaluationModal: React.FC<
               ? 'rgba(5, 7, 10, 0.74)'
               : 'rgba(15, 17, 21, 0.30)',
           },
+          webModalBackdropSafeStyle,
         ]}
       >
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
@@ -554,7 +558,11 @@ export const UniversityEvaluationModal: React.FC<
 
           <ScrollView
             ref={scrollViewRef}
-            style={[styles.formScrollView, { maxHeight: scrollMaxHeight }]}
+            style={[
+              styles.formScrollView,
+              { maxHeight: scrollMaxHeight },
+              webVerticalScrollStyle,
+            ]}
             showsVerticalScrollIndicator
             nestedScrollEnabled
             keyboardShouldPersistTaps="handled"
@@ -631,7 +639,7 @@ export const UniversityEvaluationModal: React.FC<
                     styles.titleInputInner,
                     {
                       color: theme.textPrimary,
-                      fontSize: isCompactWeb ? 16 : 14,
+                      fontSize: Platform.OS === 'web' ? 16 : 14,
                     },
                   ]}
                 />
@@ -1183,8 +1191,9 @@ export const UniversityEvaluationModal: React.FC<
                             backgroundColor: theme.card,
                             borderColor: theme.glassBorder,
                             color: theme.textPrimary,
-                            width: isCompactWeb ? 78 : 68,
-                            fontSize: isCompactWeb ? 16 : 12,
+                            width: Platform.OS === 'web' ? 78 : 68,
+                            height: Platform.OS === 'web' ? 34 : 30,
+                            fontSize: Platform.OS === 'web' ? 16 : 12,
                           },
                         ]}
                       />
@@ -1261,7 +1270,7 @@ export const UniversityEvaluationModal: React.FC<
                     backgroundColor: theme.inputBg,
                     borderColor: theme.glassBorder,
                     color: theme.textPrimary,
-                    fontSize: isCompactWeb ? 16 : 13,
+                    fontSize: Platform.OS === 'web' ? 16 : 13,
                   },
                 ]}
               />
@@ -1309,7 +1318,11 @@ export const UniversityEvaluationModal: React.FC<
                 ]}
               >
                 <Trash2 size={14} color={theme.danger} strokeWidth={2} />
-                <Text style={[styles.deleteBtnText, { color: theme.danger }]}>
+                <Text
+                  style={[styles.deleteBtnText, { color: theme.danger }]}
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                >
                   {confirmDelete ? 'Confirmar' : 'Eliminar'}
                 </Text>
               </Pressable>
@@ -1331,6 +1344,8 @@ export const UniversityEvaluationModal: React.FC<
               >
                 <Text
                   style={[styles.cancelBtnText, { color: theme.textSecondary }]}
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
                 >
                   Cancelar
                 </Text>
@@ -1349,6 +1364,8 @@ export const UniversityEvaluationModal: React.FC<
                     styles.saveBtnText,
                     { color: theme.accentPrimaryText },
                   ]}
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
                 >
                   {isEditing ? 'Guardar' : 'Crear'}
                 </Text>
@@ -1412,6 +1429,7 @@ const styles = StyleSheet.create({
     borderRadius: radii.pill,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   formScrollView: {
     flexShrink: 1,
@@ -1437,11 +1455,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 8,
-    maxWidth: 220,
+    maxWidth: '100%',
+    minWidth: 0,
+    overflow: 'hidden',
   },
   courseChipText: {
     fontSize: 12,
     fontWeight: '700',
+    flexShrink: 1,
+    minWidth: 0,
   },
   titleInputWrap: {
     flexDirection: 'row',
@@ -1464,6 +1486,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   dateTriggerBtn: {
     borderRadius: radii.md,
@@ -1472,9 +1495,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   dateTriggerText: {
     flex: 1,
+    minWidth: 0,
     fontSize: 13.5,
     fontWeight: '600',
     fontVariant: ['tabular-nums'],
@@ -1530,6 +1557,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   inlineCalMonthLabel: {
     fontSize: 13.5,
@@ -1598,6 +1626,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 11,
     paddingVertical: 7,
     borderRadius: radii.pill,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   statusDot: {
     width: 7,
@@ -1635,6 +1666,7 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
     flexShrink: 1,
+    minWidth: 0,
   },
   rangePreviewDays: {
     fontSize: 11.5,
@@ -1658,9 +1690,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 9,
     flex: 1,
+    minWidth: 0,
   },
   switchTexts: {
     flex: 1,
+    minWidth: 0,
     gap: 1,
   },
   switchTitle: {
@@ -1691,6 +1725,7 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   timeCustomInput: {
+    minWidth: 0,
     borderWidth: 1,
     borderRadius: radii.pill,
     paddingHorizontal: 10,
@@ -1707,6 +1742,7 @@ const styles = StyleSheet.create({
     lineHeight: 16,
   },
   notesInput: {
+    minWidth: 0,
     borderWidth: 1,
     borderRadius: radii.md,
     paddingHorizontal: spacing.md,
@@ -1727,6 +1763,7 @@ const styles = StyleSheet.create({
   },
   footerRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing.sm,
@@ -1738,6 +1775,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
+    flexShrink: 1,
+    minWidth: 0,
   },
   deleteBtn: {
     flexDirection: 'row',
@@ -1747,10 +1786,15 @@ const styles = StyleSheet.create({
     borderRadius: radii.pill,
     paddingHorizontal: 12,
     height: 38,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   deleteBtnText: {
     fontSize: 12,
     fontWeight: '600',
+    flexShrink: 1,
+    minWidth: 0,
   },
   cancelBtn: {
     borderWidth: 1,
@@ -1759,10 +1803,15 @@ const styles = StyleSheet.create({
     height: 40,
     alignItems: 'center',
     justifyContent: 'center',
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   cancelBtnText: {
     fontSize: 13,
     fontWeight: '600',
+    flexShrink: 1,
+    minWidth: 0,
   },
   saveBtn: {
     borderRadius: radii.pill,
@@ -1770,10 +1819,15 @@ const styles = StyleSheet.create({
     height: 40,
     alignItems: 'center',
     justifyContent: 'center',
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   saveBtnText: {
     fontSize: 13,
     fontWeight: '700',
+    flexShrink: 1,
+    minWidth: 0,
   },
 });
 

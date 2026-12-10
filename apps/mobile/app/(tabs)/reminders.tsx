@@ -9,7 +9,6 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import type {
   TaskRecord,
@@ -74,6 +73,14 @@ import {
   type UniversityStatusFilter,
   type UniversityViewMode,
 } from '../../src/features/university';
+import {
+  PlatformSafeAreaView,
+  WEB_TAB_SAFE_EDGES,
+  webMobileDockScrollPaddingStyle,
+  webOnlyStyle,
+  webScreenSafeAreaStyle,
+  webVerticalScrollStyle,
+} from '../../src/utils/webSafeArea';
 
 const QUICK_PRESETS: Array<{ key: QuickDatePreset; label: string }> = [
   { key: 'none', label: 'Sin aviso' },
@@ -114,6 +121,7 @@ export default function RemindersScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ tab?: string }>();
   const { width } = useWindowDimensions();
+  const isDesktop = width >= 860;
   const isCompactHeader = width < 768;
   const isVeryNarrow = width < 360;
   const { data: session } = authClient.useSession();
@@ -574,6 +582,8 @@ export default function RemindersScreen() {
                     : theme.textSecondary,
               },
             ]}
+            numberOfLines={1}
+            ellipsizeMode="tail"
           >
             {pushBusy
               ? 'Conectando...'
@@ -606,6 +616,8 @@ export default function RemindersScreen() {
               styles.summaryPillText,
               { color: theme.textSecondary },
             ]}
+            numberOfLines={1}
+            ellipsizeMode="tail"
           >
             Probar
           </Text>
@@ -627,6 +639,8 @@ export default function RemindersScreen() {
             styles.summaryPillText,
             { color: theme.accentPrimaryLink },
           ]}
+          numberOfLines={1}
+          ellipsizeMode="tail"
         >
           {counts.alerts} con aviso · {counts.allPending} pend.
         </Text>
@@ -655,6 +669,8 @@ export default function RemindersScreen() {
           styles.newModalBtnText,
           { color: theme.accentPrimaryText },
         ]}
+        numberOfLines={1}
+        ellipsizeMode="tail"
       >
         Nuevo
       </Text>
@@ -662,12 +678,20 @@ export default function RemindersScreen() {
   );
 
   return (
-    <SafeAreaView
-      style={[styles.safeArea, { backgroundColor: theme.canvas }]}
-      edges={['top']}
+    <PlatformSafeAreaView
+      style={[
+        styles.safeArea,
+        { backgroundColor: theme.canvas },
+        webScreenSafeAreaStyle,
+      ]}
+      edges={WEB_TAB_SAFE_EDGES}
     >
       <ScrollView
-        contentContainerStyle={styles.scrollContent}
+        style={webVerticalScrollStyle}
+        contentContainerStyle={[
+          styles.scrollContent,
+          !isDesktop && webMobileDockScrollPaddingStyle,
+        ]}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
       >
@@ -1113,7 +1137,7 @@ export default function RemindersScreen() {
         <>
         {/* Encabezado contextual de la lista activa */}
         <View style={styles.sectionHeaderRow}>
-          <View>
+          <View style={styles.sectionHeaderLeft}>
             <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
               {sectionHeader.title}
             </Text>
@@ -1285,7 +1309,18 @@ export default function RemindersScreen() {
       />
 
       {feedbackToast ? (
-        <View pointerEvents="none" style={styles.toastWrapper}>
+        <View
+          pointerEvents="none"
+          style={[
+            styles.toastWrapper,
+            !isDesktop &&
+              webOnlyStyle({
+                position: 'fixed',
+                bottom: 'calc(92px + max(14px, env(safe-area-inset-bottom, 0px)))',
+                zIndex: 90,
+              }),
+          ]}
+        >
           <LiquidGlassCard
             variant="floating"
             intensity={85}
@@ -1307,13 +1342,14 @@ export default function RemindersScreen() {
           </LiquidGlassCard>
         </View>
       ) : null}
-    </SafeAreaView>
+    </PlatformSafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
+    overflow: 'hidden',
   },
   scrollContent: {
     width: '100%',
@@ -1380,6 +1416,9 @@ const styles = StyleSheet.create({
     paddingVertical: 7,
     borderRadius: radii.pill,
     borderWidth: 1,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   overline: {
     fontSize: 10,
@@ -1400,9 +1439,14 @@ const styles = StyleSheet.create({
     paddingVertical: 7,
     borderRadius: radii.pill,
     borderWidth: 1,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   summaryPillText: {
     fontSize: 12,
+    flexShrink: 1,
+    minWidth: 0,
     ...typography.bodySemiBold,
   },
   newModalBtn: {
@@ -1413,9 +1457,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 13,
     paddingVertical: 8,
     borderRadius: radii.pill,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   newModalBtnText: {
     fontSize: 12,
+    flexShrink: 1,
+    minWidth: 0,
     ...typography.bodySemiBold,
   },
   quickCard: {
@@ -1430,8 +1479,9 @@ const styles = StyleSheet.create({
   },
   quickInput: {
     flex: 1,
+    minWidth: 0,
     height: 40,
-    fontSize: 14,
+    fontSize: Platform.OS === 'web' ? 16 : 14,
     ...typography.bodyMedium,
   },
   flagToggleBtn: {
@@ -1441,6 +1491,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   addBtn: {
     width: 36,
@@ -1448,6 +1499,7 @@ const styles = StyleSheet.create({
     borderRadius: 11,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   quickPresetsRow: {
     flexDirection: 'row',
@@ -1462,6 +1514,9 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
     borderRadius: radii.pill,
     borderWidth: 1,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   quickPresetText: {
     fontSize: 11,
@@ -1481,7 +1536,8 @@ const styles = StyleSheet.create({
   },
   searchInput: {
     flex: 1,
-    fontSize: 13,
+    minWidth: 0,
+    fontSize: Platform.OS === 'web' ? 16 : 13,
     ...typography.body,
   },
   filtersRow: {
@@ -1494,6 +1550,9 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     borderRadius: radii.pill,
     borderWidth: 1,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   filterText: {
     fontSize: 12,
@@ -1503,7 +1562,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: spacing.sm,
     marginBottom: -spacing.xs,
+  },
+  sectionHeaderLeft: {
+    flex: 1,
+    minWidth: 0,
   },
   sectionTitle: {
     fontSize: 15,
@@ -1516,6 +1580,7 @@ const styles = StyleSheet.create({
   },
   sectionCount: {
     fontSize: 12,
+    flexShrink: 0,
     ...typography.caption,
   },
   groupsStack: {
@@ -1528,9 +1593,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: spacing.sm,
   },
   groupTitleLeft: {
+    flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'baseline',
     gap: 6,
   },
@@ -1546,6 +1615,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: radii.pill,
+    flexShrink: 0,
   },
   groupCountText: {
     fontSize: 11,

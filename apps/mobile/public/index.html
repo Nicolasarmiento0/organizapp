@@ -5,34 +5,59 @@
     <meta http-equiv="X-UA-Compatible" content="IE=edge" />
     <meta
       name="viewport"
-      content="width=device-width, initial-scale=1, shrink-to-fit=no, viewport-fit=cover"
+      content="width=device-width, initial-scale=1, maximum-scale=1, shrink-to-fit=no, viewport-fit=cover"
     />
     <title>%WEB_TITLE%</title>
     <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png?v=2" />
     <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png?v=2" />
     <link rel="shortcut icon" href="/favicon.png?v=2" />
     <link rel="manifest" href="/manifest.json" />
-    <meta name="theme-color" content="#0A0B0D" media="(prefers-color-scheme: dark)" />
-    <meta name="theme-color" content="#F5F5F7" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0A0B0D" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Organiza" />
     <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png?v=2" />
     <meta property="og:title" content="Organiza" />
     <meta property="og:description" content="Productividad personal, recordatorios, calendario, hábitos y notas." />
     <meta property="og:image" content="/logo.png" />
+    <script>
+      try {
+        var savedTheme = window.localStorage.getItem('organiza_ui_theme_mode');
+        var initialBg = savedTheme === 'light' ? '#F5F5F7' : '#0A0B0D';
+        document.documentElement.style.backgroundColor = initialBg;
+        document.documentElement.style.colorScheme = savedTheme === 'light' ? 'light' : 'dark';
+        var themeMeta = document.querySelector('meta[name="theme-color"]');
+        if (themeMeta) themeMeta.setAttribute('content', initialBg);
+      } catch (e) {}
+    </script>
     <style id="expo-reset">
-      html,
-      body {
-        height: 100%;
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+        -webkit-tap-highlight-color: transparent;
       }
-      body {
+      html,
+      body,
+      #root {
+        box-sizing: border-box;
+        width: 100%;
+        max-width: 100%;
+        height: 100%;
+        height: 100dvh;
+        margin: 0;
+        padding: 0;
         overflow: hidden;
+        overscroll-behavior: none;
+        -webkit-text-size-adjust: 100%;
+        touch-action: manipulation;
+        -webkit-tap-highlight-color: transparent;
       }
       #root {
         display: flex;
-        height: 100%;
         flex: 1;
+        min-width: 0;
       }
     </style>
   </head>

@@ -31,6 +31,10 @@ import {
   parseCustomDateTime,
   type QuickDatePreset,
 } from './reminderUtils';
+import {
+  webModalBackdropSafeStyle,
+  webVerticalScrollStyle,
+} from '../../utils/webSafeArea';
 
 export interface ReminderEditorSavePayload {
   title: string;
@@ -200,6 +204,7 @@ export const ReminderEditorModal: React.FC<ReminderEditorModalProps> = ({
       onRequestClose={onClose}
     >
       <KeyboardAvoidingView
+        enabled={Platform.OS !== 'web'}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={[
           styles.backdrop,
@@ -210,6 +215,7 @@ export const ReminderEditorModal: React.FC<ReminderEditorModalProps> = ({
               ? 'rgba(5, 7, 10, 0.74)'
               : 'rgba(15, 17, 21, 0.30)',
           },
+          webModalBackdropSafeStyle,
         ]}
       >
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
@@ -228,7 +234,7 @@ export const ReminderEditorModal: React.FC<ReminderEditorModalProps> = ({
                 containerSize={36}
                 size={18}
               />
-              <View>
+              <View style={styles.headerTitleCol}>
                 <Text style={[styles.sheetTitle, { color: theme.textPrimary }]}>
                   {isEditing ? 'Editar Recordatorio' : 'Nuevo Recordatorio'}
                 </Text>
@@ -251,7 +257,11 @@ export const ReminderEditorModal: React.FC<ReminderEditorModalProps> = ({
           </View>
 
           <ScrollView
-            style={[styles.formScrollView, { maxHeight: scrollMaxHeight }]}
+            style={[
+              styles.formScrollView,
+              { maxHeight: scrollMaxHeight },
+              webVerticalScrollStyle,
+            ]}
             showsVerticalScrollIndicator
             nestedScrollEnabled
             keyboardShouldPersistTaps="handled"
@@ -513,7 +523,11 @@ export const ReminderEditorModal: React.FC<ReminderEditorModalProps> = ({
                 ]}
               >
                 <Trash2 size={16} color={theme.danger} strokeWidth={2} />
-                <Text style={[styles.deleteButtonText, { color: theme.danger }]}>
+                <Text
+                  style={[styles.deleteButtonText, { color: theme.danger }]}
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                >
                   Eliminar
                 </Text>
               </Pressable>
@@ -538,6 +552,8 @@ export const ReminderEditorModal: React.FC<ReminderEditorModalProps> = ({
                   styles.submitButtonText,
                   { color: theme.accentPrimaryText },
                 ]}
+                numberOfLines={1}
+                ellipsizeMode="tail"
               >
                 {isEditing ? 'Guardar cambios' : 'Crear recordatorio'}
               </Text>
@@ -572,11 +588,18 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: spacing.sm,
   },
   headerLeft: {
+    flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
+  },
+  headerTitleCol: {
+    flex: 1,
+    minWidth: 0,
   },
   sheetTitle: {
     fontSize: 17,
@@ -593,6 +616,7 @@ const styles = StyleSheet.create({
     borderRadius: radii.pill,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   formScrollView: {
     flexShrink: 1,
@@ -603,19 +627,21 @@ const styles = StyleSheet.create({
     paddingBottom: spacing.xs,
   },
   titleInput: {
+    minWidth: 0,
     borderWidth: 1,
     borderRadius: radii.md,
     paddingHorizontal: spacing.md,
     paddingVertical: 12,
-    fontSize: 15,
+    fontSize: Platform.OS === 'web' ? 16 : 15,
     ...typography.bodyMedium,
   },
   notesInput: {
+    minWidth: 0,
     borderWidth: 1,
     borderRadius: radii.md,
     paddingHorizontal: spacing.md,
     paddingVertical: 10,
-    fontSize: 14,
+    fontSize: Platform.OS === 'web' ? 16 : 14,
     minHeight: 60,
     textAlignVertical: 'top',
     ...typography.body,
@@ -656,6 +682,7 @@ const styles = StyleSheet.create({
   },
   customField: {
     flex: 1,
+    minWidth: 0,
     gap: 4,
   },
   fieldLabel: {
@@ -663,11 +690,12 @@ const styles = StyleSheet.create({
     ...typography.label,
   },
   customInput: {
+    minWidth: 0,
     borderWidth: 1,
     borderRadius: radii.squircle,
     paddingHorizontal: spacing.md,
     height: 38,
-    fontSize: 13,
+    fontSize: Platform.OS === 'web' ? 16 : 13,
     ...typography.bodyMedium,
   },
   errorBanner: {
@@ -695,19 +723,29 @@ const styles = StyleSheet.create({
     paddingVertical: 13,
     borderRadius: radii.md,
     borderWidth: 1,
+    flexShrink: 0,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   deleteButtonText: {
     fontSize: 14,
+    flexShrink: 1,
+    minWidth: 0,
     ...typography.bodySemiBold,
   },
   submitButton: {
     flex: 1,
     borderRadius: radii.md,
     paddingVertical: 13,
+    paddingHorizontal: 14,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: spacing.sm,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   submitButtonDisabled: {
     opacity: 0.45,
@@ -718,6 +756,8 @@ const styles = StyleSheet.create({
   },
   submitButtonText: {
     fontSize: 15,
+    flexShrink: 1,
+    minWidth: 0,
     ...typography.bodySemiBold,
   },
 });

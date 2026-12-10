@@ -40,6 +40,7 @@ import {
   createBlock,
   insertNotePageOfflineFirst,
 } from '../../features/notes';
+import { webModalBackdropSafeStyle } from '../../utils/webSafeArea';
 
 export type QuickCaptureMode = 'task' | 'habit' | 'schedule' | 'note';
 
@@ -171,6 +172,7 @@ export const QuickCaptureSheet: React.FC<QuickCaptureSheetProps> = ({
       onRequestClose={onClose}
     >
       <KeyboardAvoidingView
+        enabled={Platform.OS !== 'web'}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={[
           styles.backdrop,
@@ -179,6 +181,7 @@ export const QuickCaptureSheet: React.FC<QuickCaptureSheetProps> = ({
               ? 'rgba(5, 7, 10, 0.72)'
               : 'rgba(15, 17, 21, 0.28)',
           },
+          webModalBackdropSafeStyle,
         ]}
       >
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
@@ -198,7 +201,7 @@ export const QuickCaptureSheet: React.FC<QuickCaptureSheetProps> = ({
                 containerSize={36}
                 size={18}
               />
-              <View>
+              <View style={styles.headerTitleCol}>
                 <Text style={[styles.sheetTitle, { color: theme.textPrimary }]}>
                   Captura Instantánea
                 </Text>
@@ -250,6 +253,7 @@ export const QuickCaptureSheet: React.FC<QuickCaptureSheetProps> = ({
                       isSelected && { color: palette.icon, fontWeight: '600' },
                     ]}
                     numberOfLines={1}
+                    ellipsizeMode="tail"
                   >
                     {item.label}
                   </Text>
@@ -468,7 +472,11 @@ export const QuickCaptureSheet: React.FC<QuickCaptureSheetProps> = ({
             ]}
           >
             <Sparkles size={16} color="#FFFFFF" strokeWidth={2} />
-            <Text style={styles.submitButtonText}>
+            <Text
+              style={styles.submitButtonText}
+              numberOfLines={1}
+              ellipsizeMode="tail"
+            >
               Guardar en la nube
             </Text>
           </Pressable>
@@ -500,11 +508,18 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: spacing.sm,
   },
   headerLeft: {
+    flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
+  },
+  headerTitleCol: {
+    flex: 1,
+    minWidth: 0,
   },
   sheetTitle: {
     fontSize: 17,
@@ -520,6 +535,7 @@ const styles = StyleSheet.create({
     borderRadius: radii.pill,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   modeSelectorRow: {
     flexDirection: 'row',
@@ -528,6 +544,9 @@ const styles = StyleSheet.create({
   },
   modePill: {
     flex: 1,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -540,21 +559,25 @@ const styles = StyleSheet.create({
   modePillText: {
     fontSize: 12,
     fontWeight: '500',
+    flexShrink: 1,
+    minWidth: 0,
   },
   titleInput: {
+    minWidth: 0,
     borderWidth: 1,
     borderRadius: radii.md,
     paddingHorizontal: spacing.md,
     paddingVertical: 13,
-    fontSize: 15,
+    fontSize: Platform.OS === 'web' ? 16 : 15,
     fontWeight: '500',
   },
   notesInput: {
+    minWidth: 0,
     borderWidth: 1,
     borderRadius: radii.md,
     paddingHorizontal: spacing.md,
     paddingVertical: 10,
-    fontSize: 14,
+    fontSize: Platform.OS === 'web' ? 16 : 14,
     minHeight: 56,
     textAlignVertical: 'top',
   },
@@ -592,10 +615,14 @@ const styles = StyleSheet.create({
     marginTop: spacing.xs,
     borderRadius: radii.md,
     paddingVertical: 14,
+    paddingHorizontal: 14,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: spacing.sm,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   submitButtonDisabled: {
     opacity: 0.45,
@@ -609,6 +636,8 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '600',
     letterSpacing: -0.2,
+    flexShrink: 1,
+    minWidth: 0,
   },
 });
 

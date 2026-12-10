@@ -60,6 +60,7 @@ import {
   getUserInitials,
   resolveActiveUserId,
 } from '../../src/services/authClient';
+import { webOnlyStyle } from '../../src/utils/webSafeArea';
 
 interface NavModuleItem {
   routeName: string;
@@ -339,7 +340,7 @@ function MobileUtilityOrb({
   );
 
   return (
-    <Animated.View style={orbMotionStyle}>
+    <Animated.View style={[styles.mobileUtilityOrbWrap, orbMotionStyle]}>
       <Pressable
         onPress={onPress}
         onPressIn={() => {
@@ -497,8 +498,13 @@ function MobileUtilityPopover({
         pointerEvents={isOpen ? 'auto' : 'none'}
         style={[
           styles.mobilePopoverScrim,
+          Platform.OS === 'web'
+            ? webOnlyStyle({
+                position: 'fixed',
+                bottom: 'calc(70px + max(14px, env(safe-area-inset-bottom, 0px)))',
+              })
+            : { bottom: dockBottom + 70 },
           {
-            bottom: dockBottom + 70,
             backgroundColor: isDark
               ? 'rgba(0, 0, 0, 0.22)'
               : 'rgba(15, 17, 21, 0.08)',
@@ -520,7 +526,16 @@ function MobileUtilityPopover({
         importantForAccessibility={isOpen ? 'yes' : 'no-hide-descendants'}
         style={[
           styles.mobilePopoverAnchor,
-          { bottom: dockBottom + 74 },
+          Platform.OS === 'web'
+            ? webOnlyStyle({
+                position: 'fixed',
+                left: 14,
+                right: 14,
+                bottom: 'calc(74px + max(14px, env(safe-area-inset-bottom, 0px)))',
+                paddingLeft: 'env(safe-area-inset-left, 0px)',
+                paddingRight: 'env(safe-area-inset-right, 0px)',
+              })
+            : { bottom: dockBottom + 74 },
         ]}
       >
         <View pointerEvents="box-none" style={styles.mobilePopoverBounds}>
@@ -725,7 +740,18 @@ function FloatingLiquidGlassDock({
     <View
       style={[
         styles.dockWrapper,
-        { bottom: dockBottom },
+        Platform.OS === 'web'
+          ? webOnlyStyle({
+              position: 'fixed',
+              left: 14,
+              right: 14,
+              bottom: 0,
+              paddingBottom: 'max(14px, env(safe-area-inset-bottom, 0px))',
+              paddingLeft: 'env(safe-area-inset-left, 0px)',
+              paddingRight: 'env(safe-area-inset-right, 0px)',
+              zIndex: 35,
+            })
+          : { bottom: dockBottom },
       ]}
       pointerEvents="box-none"
     >
@@ -871,6 +897,7 @@ function FloatingLiquidGlassDock({
                     (isFocused || isCenterDashboard) && { fontWeight: '700' },
                   ]}
                   numberOfLines={1}
+                  ellipsizeMode="tail"
                 >
                   {item.shortLabel}
                 </Text>
@@ -998,9 +1025,16 @@ export default function TabsLayout() {
 const styles = StyleSheet.create({
   shellContainer: {
     flex: 1,
+    overflow: 'hidden',
+    ...(Platform.OS === 'web'
+      ? ({ width: '100%', maxWidth: '100%' } as unknown as ViewStyle)
+      : null),
   },
   mainStage: {
     flex: 1,
+    minWidth: 0,
+    minHeight: 0,
+    overflow: 'hidden',
   },
   railColumn: {
     width: 84,
@@ -1030,6 +1064,7 @@ const styles = StyleSheet.create({
   dockCard: {
     flex: 1,
     minWidth: 0,
+    maxWidth: '100%',
     borderRadius: radii.xl,
   },
   dockContent: {
@@ -1039,6 +1074,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.sm,
     paddingVertical: 8,
     gap: 2,
+    minWidth: 0,
   },
   dockContentCompact: {
     paddingHorizontal: 6,
@@ -1047,6 +1083,7 @@ const styles = StyleSheet.create({
   },
   tabButton: {
     flex: 1,
+    minWidth: 0,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 3,
@@ -1054,6 +1091,7 @@ const styles = StyleSheet.create({
   iconSquircle: {
     width: 38,
     height: 32,
+    flexShrink: 0,
     borderRadius: 12,
     borderCurve: 'continuous',
     borderWidth: 1,
@@ -1079,6 +1117,7 @@ const styles = StyleSheet.create({
   pureLogoSlot: {
     width: 38,
     height: 32,
+    flexShrink: 0,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: 'transparent',
@@ -1093,13 +1132,18 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: '500',
     letterSpacing: -0.1,
+    maxWidth: '100%',
   },
   tabLabelCompact: {
     fontSize: 9.5,
   },
+  mobileUtilityOrbWrap: {
+    flexShrink: 0,
+  },
   mobileUtilityOrb: {
     width: 56,
     height: 56,
+    flexShrink: 0,
     borderRadius: 28,
     borderWidth: 1,
     alignItems: 'center',
@@ -1169,6 +1213,7 @@ const styles = StyleSheet.create({
   },
   mobilePopoverLabelCol: {
     flex: 1,
+    minWidth: 0,
     gap: 1,
   },
   mobilePopoverTitle: {
@@ -1186,6 +1231,7 @@ const styles = StyleSheet.create({
   mobilePopoverMiniOrb: {
     width: 38,
     height: 38,
+    flexShrink: 0,
     borderRadius: 19,
     borderWidth: 1,
     alignItems: 'center',

@@ -10,7 +10,6 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, usePathname, useRouter } from 'expo-router';
 import {
   Check,
@@ -73,6 +72,14 @@ import {
   type NoteTemplateId,
 } from '../../src/features/notes';
 import { authClient, resolveActiveUserId } from '../../src/services/authClient';
+import {
+  PlatformSafeAreaView,
+  WEB_TAB_SAFE_EDGES,
+  webMobileDockScrollPaddingStyle,
+  webOnlyStyle,
+  webScreenSafeAreaStyle,
+  webVerticalScrollStyle,
+} from '../../src/utils/webSafeArea';
 
 interface NoteToastState {
   message: string;
@@ -737,9 +744,13 @@ export default function NotesWorkspaceScreen() {
   const showDesktopSidebar = isDesktop && sidebarOpenDesktop && !focusMode;
 
   return (
-    <SafeAreaView
-      style={[styles.safeArea, { backgroundColor: theme.canvas }]}
-      edges={['top']}
+    <PlatformSafeAreaView
+      style={[
+        styles.safeArea,
+        { backgroundColor: theme.canvas },
+        webScreenSafeAreaStyle,
+      ]}
+      edges={WEB_TAB_SAFE_EDGES}
     >
       <View style={styles.workspaceRoot}>
         {/* Header superior de pantalla (se oculta en Modo Enfoque) */}
@@ -793,10 +804,18 @@ export default function NotesWorkspaceScreen() {
               />
 
               <View style={styles.headerTitleCol}>
-                <Text style={[styles.phaseTag, { color: theme.accentPrimaryLink }]}>
+                <Text
+                  style={[styles.phaseTag, { color: theme.accentPrimaryLink }]}
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                >
                   Mis ideas
                 </Text>
-                <Text style={[styles.screenTitle, { color: theme.textPrimary }]}>
+                <Text
+                  style={[styles.screenTitle, { color: theme.textPrimary }]}
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                >
                   Notas & Documentos
                 </Text>
               </View>
@@ -864,7 +883,13 @@ export default function NotesWorkspaceScreen() {
                 style={[styles.newPageBtn, { backgroundColor: theme.accentPrimary }]}
               >
                 <Plus size={15} color="#FFFFFF" strokeWidth={2.2} />
-                <Text style={styles.newPageBtnText}>Nueva</Text>
+                <Text
+                  style={styles.newPageBtnText}
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                >
+                  Nueva
+                </Text>
               </Pressable>
             </View>
           </View>
@@ -942,9 +967,10 @@ export default function NotesWorkspaceScreen() {
 
           {/* Lienzo de Documento */}
           <ScrollView
-            style={styles.canvasScroll}
+            style={[styles.canvasScroll, webVerticalScrollStyle]}
             contentContainerStyle={[
               styles.canvasContent,
+              !isDesktop && webMobileDockScrollPaddingStyle,
               focusMode && styles.canvasContentFocus,
             ]}
             showsVerticalScrollIndicator={false}
@@ -1504,6 +1530,8 @@ export default function NotesWorkspaceScreen() {
                               styles.addSubpageText,
                               { color: theme.accentPrimaryLink },
                             ]}
+                            numberOfLines={1}
+                            ellipsizeMode="tail"
                           >
                             Añadir subpágina
                           </Text>
@@ -1528,7 +1556,7 @@ export default function NotesWorkspaceScreen() {
                                 style={({ pressed }) => [
                                   styles.subpageCard,
                                   {
-                                    width: isDesktop ? '48.8%' : '100%',
+                                    width: isDesktop ? '48.4%' : '100%',
                                     backgroundColor: theme.cardElevated,
                                     borderColor: theme.glassBorder,
                                     opacity: pressed ? 0.85 : 1,
@@ -1612,7 +1640,13 @@ export default function NotesWorkspaceScreen() {
                     ]}
                   >
                     <Plus size={15} color="#FFFFFF" strokeWidth={2.2} />
-                    <Text style={styles.newPageBtnText}>Crear página</Text>
+                    <Text
+                      style={styles.newPageBtnText}
+                      numberOfLines={1}
+                      ellipsizeMode="tail"
+                    >
+                      Crear página
+                    </Text>
                   </Pressable>
                   <Pressable
                     onPress={() => setTemplatesOpen(true)}
@@ -1670,7 +1704,15 @@ export default function NotesWorkspaceScreen() {
           onPress={() => setMobileDrawerOpen(false)}
         >
           <Pressable
-            style={[styles.drawerPanel, { backgroundColor: theme.canvas }]}
+            style={[
+              styles.drawerPanel,
+              { backgroundColor: theme.canvas },
+              webOnlyStyle({
+                paddingTop: 'max(20px, env(safe-area-inset-top, 0px))',
+                paddingBottom: 'max(20px, env(safe-area-inset-bottom, 0px))',
+                paddingLeft: 'max(16px, env(safe-area-inset-left, 0px))',
+              }),
+            ]}
             onPress={(e) => e.stopPropagation()}
           >
             <View style={styles.drawerTop}>
@@ -1765,13 +1807,14 @@ export default function NotesWorkspaceScreen() {
         onVerified={handleConfirmRemovePin}
         onClose={() => setRemovePinModalOpen(false)}
       />
-    </SafeAreaView>
+    </PlatformSafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
+    overflow: 'hidden',
   },
   workspaceRoot: {
     flex: 1,
@@ -1793,6 +1836,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.sm,
     flex: 1,
+    minWidth: 0,
   },
   headerIconBtn: {
     width: 36,
@@ -1802,9 +1846,11 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   headerTitleCol: {
     flexShrink: 1,
+    minWidth: 0,
   },
   phaseTag: {
     fontSize: 10,
@@ -1818,6 +1864,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.xs,
+    flexShrink: 0,
   },
   spotlightHeaderBtn: {
     flexDirection: 'row',
@@ -1827,9 +1874,14 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderRadius: radii.pill,
     borderWidth: 1,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   spotlightHeaderText: {
     fontSize: 12,
+    flexShrink: 1,
+    minWidth: 0,
     ...typography.bodySemiBold,
   },
   kbdPill: {
@@ -1837,6 +1889,7 @@ const styles = StyleSheet.create({
     paddingVertical: 1,
     borderRadius: 5,
     borderWidth: 1,
+    flexShrink: 0,
   },
   kbdPillText: {
     fontSize: 10,
@@ -1849,11 +1902,17 @@ const styles = StyleSheet.create({
     paddingHorizontal: 13,
     paddingVertical: 8,
     borderRadius: radii.pill,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
+    flexShrink: 0,
   },
   newPageBtnText: {
     fontSize: 12,
     fontWeight: '700',
     color: '#FFFFFF',
+    flexShrink: 1,
+    minWidth: 0,
   },
   toastBanner: {
     flexDirection: 'row',
@@ -1866,6 +1925,7 @@ const styles = StyleSheet.create({
   },
   toastText: {
     flex: 1,
+    minWidth: 0,
     fontSize: 12,
     fontWeight: '700',
   },
@@ -1882,6 +1942,7 @@ const styles = StyleSheet.create({
   },
   splitStage: {
     flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     gap: spacing.md,
   },
@@ -1891,6 +1952,7 @@ const styles = StyleSheet.create({
   },
   canvasScroll: {
     flex: 1,
+    minWidth: 0,
   },
   canvasContent: {
     paddingBottom: 120,
@@ -1951,9 +2013,14 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     borderRadius: radii.pill,
     borderWidth: 1,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   actionChipText: {
     fontSize: 11,
+    flexShrink: 1,
+    minWidth: 0,
     ...typography.bodySemiBold,
   },
   actionIconBtn: {
@@ -1963,6 +2030,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   docHeaderRow: {
     flexDirection: 'row',
@@ -1977,9 +2045,11 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   pageTitleInput: {
     flex: 1,
+    minWidth: 0,
     fontSize: 24,
     paddingVertical: 4,
     ...typography.docTitle,
@@ -2056,6 +2126,8 @@ const styles = StyleSheet.create({
   },
   subpagesTitle: {
     fontSize: 11,
+    flexShrink: 1,
+    minWidth: 0,
     ...typography.eyebrow,
   },
   addSubpagePill: {
@@ -2066,10 +2138,16 @@ const styles = StyleSheet.create({
     paddingVertical: 5,
     borderRadius: radii.pill,
     borderWidth: 1,
+    flexShrink: 0,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   addSubpageText: {
     fontSize: 11,
     fontWeight: '700',
+    flexShrink: 1,
+    minWidth: 0,
   },
   subpagesGrid: {
     flexDirection: 'row',
@@ -2083,6 +2161,8 @@ const styles = StyleSheet.create({
     padding: 11,
     borderRadius: radii.md,
     borderWidth: 1,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   subpageIconBox: {
     width: 34,
@@ -2091,20 +2171,24 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   subpageBody: {
     flex: 1,
+    minWidth: 0,
     gap: 2,
   },
   subpageTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
+    minWidth: 0,
   },
   subpageCardTitle: {
     fontSize: 13,
     fontWeight: '700',
     flexShrink: 1,
+    minWidth: 0,
   },
   subpageCardMeta: {
     fontSize: 11,

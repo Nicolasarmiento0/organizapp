@@ -140,7 +140,7 @@ export interface TimelineCanvasProps {
   overdueReminders: TaskRecord[];
   anchoredHabits: AnchoredHabitItem[];
   externalDropPreview: ExternalDragPreview | null;
-  bottomContentPadding?: number;
+  bottomContentPadding?: number | string;
   onPressBlock: (block: WorkBlockRecord) => void;
   onMoveBlock: (blockId: string, newStartTime: string, newEndTime: string) => void;
   onResizeBlock: (blockId: string, newEndTime: string) => void;
@@ -1182,7 +1182,7 @@ export const TimelineCanvas = forwardRef<TimelineCanvasHandle, TimelineCanvasPro
         scrollEventThrottle={16}
         showsVerticalScrollIndicator={Platform.OS === 'web'}
         contentContainerStyle={{
-          paddingBottom: bottomContentPadding,
+          paddingBottom: bottomContentPadding as unknown as number,
         }}
       >
         <View style={[styles.timelineGrid, { height: gridTotalHeight }]}>
@@ -1938,7 +1938,9 @@ const styles = StyleSheet.create({
     minHeight: 0,
     ...(Platform.OS === 'web'
       ? ({
+          overflowX: 'hidden',
           overflowY: 'auto',
+          maxWidth: '100%',
           WebkitOverflowScrolling: 'touch',
           touchAction: 'pan-y',
           overscrollBehaviorY: 'contain',

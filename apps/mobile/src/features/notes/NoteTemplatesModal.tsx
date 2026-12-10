@@ -13,6 +13,10 @@ import { useTheme } from '../../theme/ThemeContext';
 import { LiquidGlassCard } from '../../components/glass/LiquidGlassCard';
 import { resolveNoteIcon } from './noteIcons';
 import { NOTE_TEMPLATES, type NoteTemplateId } from './noteTemplates';
+import {
+  webModalBackdropSafeStyle,
+  webVerticalScrollStyle,
+} from '../../utils/webSafeArea';
 
 export interface NoteTemplatesModalProps {
   visible: boolean;
@@ -29,7 +33,10 @@ export const NoteTemplatesModal: React.FC<NoteTemplatesModalProps> = ({
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <Pressable style={styles.backdrop} onPress={onClose}>
+      <Pressable
+        style={[styles.backdrop, webModalBackdropSafeStyle]}
+        onPress={onClose}
+      >
         <Pressable style={styles.sheetWrap} onPress={(e) => e.stopPropagation()}>
           <LiquidGlassCard variant="floating" style={[styles.card, shadows.floatingDock]}>
             <View style={styles.headerRow}>
@@ -59,7 +66,10 @@ export const NoteTemplatesModal: React.FC<NoteTemplatesModalProps> = ({
               </Pressable>
             </View>
 
-            <ScrollView style={styles.scroll} contentContainerStyle={styles.grid}>
+            <ScrollView
+              style={[styles.scroll, webVerticalScrollStyle]}
+              contentContainerStyle={styles.grid}
+            >
               {NOTE_TEMPLATES.map((tpl) => {
                 const IconComp = resolveNoteIcon(tpl.icon);
                 return (

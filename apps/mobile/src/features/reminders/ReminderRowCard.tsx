@@ -1,5 +1,5 @@
 import React, { useRef } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Swipeable } from 'react-native-gesture-handler';
 import type { TaskRecord } from '@organiza/shared/schema';
 import {
@@ -169,7 +169,11 @@ export const ReminderRowCard: React.FC<ReminderRowCardProps> = ({
         style={styles.itemCard}
         contentStyle={styles.itemRow}
       >
-        <Pressable onPress={() => onToggleComplete(task.id)} hitSlop={10}>
+        <Pressable
+          onPress={() => onToggleComplete(task.id)}
+          hitSlop={10}
+          style={styles.checkBtn}
+        >
           {task.isCompleted ? (
             <View
               style={[
@@ -247,6 +251,8 @@ export const ReminderRowCard: React.FC<ReminderRowCardProps> = ({
                           : theme.textSecondary,
                     },
                   ]}
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
                 >
                   {scheduleBadge.label}
                 </Text>
@@ -278,6 +284,8 @@ export const ReminderRowCard: React.FC<ReminderRowCardProps> = ({
                         : theme.textSecondary,
                   },
                 ]}
+                numberOfLines={1}
+                ellipsizeMode="tail"
               >
                 {getPriorityLabel(task.priority)}
               </Text>
@@ -301,6 +309,7 @@ export const ReminderRowCard: React.FC<ReminderRowCardProps> = ({
                     { color: theme.textSecondary },
                   ]}
                   numberOfLines={1}
+                  ellipsizeMode="tail"
                 >
                   {getNoteDisplayTitle(sourcePage)}
                 </Text>
@@ -363,7 +372,7 @@ export const ReminderRowCard: React.FC<ReminderRowCardProps> = ({
 
 const styles = StyleSheet.create({
   swipeContainer: {
-    overflow: 'visible',
+    overflow: Platform.OS === 'web' ? 'hidden' : 'visible',
   },
   swipeActionsWrap: {
     flexDirection: 'row',
@@ -393,6 +402,9 @@ const styles = StyleSheet.create({
     paddingVertical: 13,
     gap: spacing.md,
   },
+  checkBtn: {
+    flexShrink: 0,
+  },
   checkedCircle: {
     width: 22,
     height: 22,
@@ -402,6 +414,7 @@ const styles = StyleSheet.create({
   },
   itemBody: {
     flex: 1,
+    minWidth: 0,
     gap: 4,
   },
   itemTitle: {
@@ -418,15 +431,21 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.xs,
     marginTop: 2,
+    minWidth: 0,
   },
   metaChip: {
     borderWidth: 1,
     borderRadius: radii.pill,
     paddingHorizontal: 8,
     paddingVertical: 2,
+    maxWidth: '100%',
+    minWidth: 0,
+    overflow: 'hidden',
   },
   metaChipText: {
     fontSize: 11,
+    flexShrink: 1,
+    minWidth: 0,
     ...typography.bodySemiBold,
   },
   clockChip: {
@@ -437,9 +456,14 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     paddingHorizontal: 8,
     paddingVertical: 2,
+    maxWidth: '100%',
+    minWidth: 0,
+    overflow: 'hidden',
   },
   clockChipText: {
     fontSize: 11,
+    flexShrink: 1,
+    minWidth: 0,
     ...typography.bodySemiBold,
   },
   noteOriginChip: {
@@ -450,16 +474,22 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     paddingHorizontal: 8,
     paddingVertical: 2,
-    maxWidth: 180,
+    maxWidth: '100%',
+    minWidth: 0,
+    flexShrink: 1,
+    overflow: 'hidden',
   },
   noteOriginText: {
     fontSize: 11,
+    flexShrink: 1,
+    minWidth: 0,
     ...typography.label,
   },
   rowActions: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
+    flexShrink: 0,
   },
   rowIconButton: {
     width: 30,
@@ -467,6 +497,7 @@ const styles = StyleSheet.create({
     borderRadius: 9,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
 });
 

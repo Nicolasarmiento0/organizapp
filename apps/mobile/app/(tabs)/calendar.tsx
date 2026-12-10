@@ -8,7 +8,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams } from 'expo-router';
 import type {
   TaskRecord,
@@ -70,6 +70,13 @@ import {
   typography,
 } from '../../src/theme/tokens';
 import { useTheme } from '../../src/theme/ThemeContext';
+import {
+  PlatformSafeAreaView,
+  WEB_TAB_SAFE_EDGES,
+  webOnlyStyle,
+  webScreenSafeAreaStyle,
+  webVerticalScrollStyle,
+} from '../../src/utils/webSafeArea';
 
 interface DragGhostState {
   task: TaskRecord;
@@ -432,6 +439,13 @@ export default function CalendarScheduleScreen() {
     ? 20
     : Math.max(insets.bottom, Platform.OS === 'ios' ? 16 : 12) + 74;
 
+  const isWebMobile = Platform.OS === 'web' && !isDesktop;
+  const webMobileTrayBottom =
+    'calc(88px + max(14px, env(safe-area-inset-bottom, 0px)))';
+  const webMobileScrollBottom = isTrayOpen
+    ? 'calc(284px + env(safe-area-inset-bottom, 0px))'
+    : 'calc(124px + env(safe-area-inset-bottom, 0px))';
+
   const daySummaryText = useMemo(() => {
     const parts: string[] = [];
     parts.push(`${blocks.length} ${blocks.length === 1 ? 'bloque' : 'bloques'}`);
@@ -474,7 +488,9 @@ export default function CalendarScheduleScreen() {
       overdueReminders={overdueReminders}
       anchoredHabits={anchoredHabits}
       externalDropPreview={externalDropPreview}
-      bottomContentPadding={dockClearance + (isTrayOpen ? 164 : 24)}
+      bottomContentPadding={
+        isWebMobile ? webMobileScrollBottom : dockClearance + (isTrayOpen ? 164 : 24)
+      }
       onPressBlock={handleOpenEditBlock}
       onPressReminder={(task) => setEditingReminder(task)}
       onPressUniversityEvaluation={(ev) => setEditingUniversityEval(ev)}
@@ -512,14 +528,21 @@ export default function CalendarScheduleScreen() {
     monthPreviewBlocks.length;
 
   return (
-    <SafeAreaView
-      style={[styles.safeArea, { backgroundColor: theme.canvas }]}
-      edges={['top']}
+    <PlatformSafeAreaView
+      style={[
+        styles.safeArea,
+        { backgroundColor: theme.canvas },
+        webScreenSafeAreaStyle,
+      ]}
+      edges={WEB_TAB_SAFE_EDGES}
     >
       <View
         style={[
           styles.stageContainer,
-          { maxWidth: effectiveViewMode === 'day' ? 960 : 1260 },
+          {
+            maxWidth: effectiveViewMode === 'day' ? 960 : 1260,
+            paddingHorizontal: isDesktop ? spacing.md : spacing.lg,
+          },
         ]}
       >
         <CalendarHeaderStrip
@@ -545,7 +568,7 @@ export default function CalendarScheduleScreen() {
         {effectiveViewMode === 'dual' ? (
           <View style={styles.dualRow}>
             <ScrollView
-              style={styles.dualCalendarCol}
+              style={[styles.dualCalendarCol, webVerticalScrollStyle]}
               contentContainerStyle={styles.dualCalendarScrollContent}
               showsVerticalScrollIndicator={false}
             >
@@ -590,10 +613,13 @@ export default function CalendarScheduleScreen() {
             />
           ) : (
             <ScrollView
+              style={webVerticalScrollStyle}
               showsVerticalScrollIndicator={false}
               contentContainerStyle={[
                 styles.monthScrollContent,
-                { paddingBottom: dockClearance + (isTrayOpen ? 164 : 20) },
+                isWebMobile
+                  ? webOnlyStyle({ paddingBottom: webMobileScrollBottom })
+                  : { paddingBottom: dockClearance + (isTrayOpen ? 164 : 20) },
               ]}
             >
               <MiniCalendarBento
@@ -653,6 +679,8 @@ export default function CalendarScheduleScreen() {
                         styles.dayPreviewActionText,
                         { color: CALENDAR_COLORS.coral },
                       ]}
+                      numberOfLines={1}
+                      ellipsizeMode="tail"
                     >
                       Ver Agenda
                     </Text>
@@ -685,6 +713,8 @@ export default function CalendarScheduleScreen() {
                         styles.dayPreviewEmptyText,
                         { color: theme.textSecondary },
                       ]}
+                      numberOfLines={1}
+                      ellipsizeMode="tail"
                     >
                       Sin eventos programados · Toca para agendar
                     </Text>
@@ -973,7 +1003,7 @@ export default function CalendarScheduleScreen() {
         tasks={unscheduledTasks}
         blocksOnDate={blocks}
         nowMinutes={nowMinutes}
-        bottomOffset={dockClearance}
+        bottomOffset={isWebMobile ? webMobileTrayBottom : dockClearance}
         onClose={() => setIsTrayOpen(false)}
         onQuickScheduleTask={handleQuickScheduleUnscheduled}
         onDragStart={handleTrayDragStart}
@@ -1109,7 +1139,16 @@ export default function CalendarScheduleScreen() {
       {feedbackToast ? (
         <View
           pointerEvents="none"
-          style={[styles.toastWrapper, { bottom: dockClearance + 12 }]}
+          style={[
+            styles.toastWrapper,
+            isWebMobile
+              ? webOnlyStyle({
+                  position: 'fixed',
+                  bottom:
+                    'calc(96px + max(14px, env(safe-area-inset-bottom, 0px)))',
+                })
+              : { bottom: dockClearance + 12 },
+          ]}
         >
           <LiquidGlassCard
             variant="floating"
@@ -1132,7 +1171,7 @@ export default function CalendarScheduleScreen() {
           </LiquidGlassCard>
         </View>
       ) : null}
-    </SafeAreaView>
+    </PlatformSafeAreaView>
   );
 }
 
@@ -1140,10 +1179,12 @@ const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
     minHeight: 0,
+    overflow: 'hidden',
   },
   stageContainer: {
     flex: 1,
     minHeight: 0,
+    minWidth: 0,
     width: '100%',
     maxWidth: 960,
     alignSelf: 'center',
@@ -1193,6 +1234,7 @@ const styles = StyleSheet.create({
   },
   dayPreviewTitleCol: {
     flex: 1,
+    minWidth: 0,
     gap: 1,
   },
   dayPreviewTitle: {
@@ -1211,9 +1253,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     borderRadius: radii.pill,
     borderWidth: 1,
+    flexShrink: 0,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   dayPreviewActionText: {
     fontSize: 11,
+    flexShrink: 1,
+    minWidth: 0,
     ...typography.bodyBold,
   },
   dayPreviewEmptyBtn: {
@@ -1226,9 +1274,14 @@ const styles = StyleSheet.create({
     borderRadius: radii.md,
     paddingVertical: 14,
     paddingHorizontal: spacing.md,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   dayPreviewEmptyText: {
     fontSize: 12,
+    flexShrink: 1,
+    minWidth: 0,
     ...typography.bodyMedium,
   },
   dayPreviewList: {
@@ -1247,9 +1300,11 @@ const styles = StyleSheet.create({
     width: 8,
     height: 8,
     borderRadius: 4,
+    flexShrink: 0,
   },
   dayPreviewRowTitle: {
     flex: 1,
+    minWidth: 0,
     fontSize: 13,
     ...typography.bodySemiBold,
   },
@@ -1266,6 +1321,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: radii.pill,
+    flexShrink: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   dayPreviewTimeText: {
     fontSize: 11,

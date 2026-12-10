@@ -107,11 +107,43 @@ async function fetchVapidConfig(): Promise<{
   }
 }
 
+export function isLocalDevelopmentHost(): boolean {
+  if (Platform.OS !== 'web' || typeof window === 'undefined') {
+    return false;
+  }
+  const hostname = (window.location?.hostname || '').toLowerCase();
+  return (
+    hostname === 'localhost' ||
+    hostname === '127.0.0.1' ||
+    hostname === '[::1]' ||
+    hostname === '::1'
+  );
+}
+
+export async function unregisterLocalPwaServiceWorkers(): Promise<void> {
+  if (Platform.OS !== 'web' || typeof window === 'undefined') {
+    return;
+  }
+  if (!('serviceWorker' in window.navigator)) {
+    return;
+  }
+  try {
+    const registrations = await window.navigator.serviceWorker.getRegistrations();
+    await Promise.all(registrations.map((reg) => reg.unregister()));
+  } catch {
+    // Ignorar si no existen registros previos en hosts locales
+  }
+}
+
 export async function registerPwaServiceWorker(): Promise<ServiceWorkerRegistration | null> {
   if (Platform.OS !== 'web' || typeof window === 'undefined') {
     return null;
   }
   if (!('serviceWorker' in window.navigator)) {
+    return null;
+  }
+  if (isLocalDevelopmentHost()) {
+    await unregisterLocalPwaServiceWorkers();
     return null;
   }
 
@@ -131,7 +163,9 @@ export async function registerPwaServiceWorker(): Promise<ServiceWorkerRegistrat
   try {
     const registration = await window.navigator.serviceWorker.register('/sw.js', {
       scope: '/',
+      updateViaCache: 'none',
     });
+    void registration.update().catch(() => {});
     return registration;
   } catch {
     return null;
@@ -265,9 +299,10 @@ export async function subscribeToWebPush(): Promise<WebPushSnapshot> {
     };
   }
 
-  const reg =
-    (await registerPwaServiceWorker()) ??
-    (await window.navigator.serviceWorker.ready);
+  const reg = isLocalDevelopmentHost()
+    ? null
+    : (await registerPwaServiceWorker()) ??
+      (await window.navigator.serviceWorker.ready);
 
   if (!reg) {
     return {

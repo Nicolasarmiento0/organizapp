@@ -30,6 +30,11 @@ import {
   getNoteDisplayTitle,
   type NoteSearchHit,
 } from './noteTree';
+import {
+  webModalBackdropSafeStyle,
+  webOnlyStyle,
+  webVerticalScrollStyle,
+} from '../../utils/webSafeArea';
 
 export interface NoteSpotlightModalProps {
   visible: boolean;
@@ -141,7 +146,16 @@ export const NoteSpotlightModal: React.FC<NoteSpotlightModalProps> = ({
       animationType="fade"
       onRequestClose={onClose}
     >
-      <Pressable style={styles.backdrop} onPress={onClose}>
+      <Pressable
+        style={[
+          styles.backdrop,
+          webModalBackdropSafeStyle,
+          webOnlyStyle({
+            paddingTop: 'max(48px, calc(20px + env(safe-area-inset-top, 0px)))',
+          }),
+        ]}
+        onPress={onClose}
+      >
         <Pressable
           style={styles.modalWrap}
           onPress={(e) => e.stopPropagation()}
@@ -202,7 +216,7 @@ export const NoteSpotlightModal: React.FC<NoteSpotlightModalProps> = ({
 
             {/* Lista de Resultados */}
             <ScrollView
-              style={styles.resultsScroll}
+              style={[styles.resultsScroll, webVerticalScrollStyle]}
               contentContainerStyle={styles.resultsContent}
               keyboardShouldPersistTaps="handled"
               showsVerticalScrollIndicator={false}
@@ -358,6 +372,8 @@ export const NoteSpotlightModal: React.FC<NoteSpotlightModalProps> = ({
                       styles.createQuickText,
                       { color: theme.accentPrimaryLink },
                     ]}
+                    numberOfLines={1}
+                    ellipsizeMode="tail"
                   >
                     Crear nueva nota "{trimmedQuery}"
                   </Text>
@@ -399,6 +415,7 @@ const styles = StyleSheet.create({
   },
   searchInput: {
     flex: 1,
+    minWidth: 0,
     fontSize: 16,
     fontWeight: '500',
   },
@@ -407,6 +424,7 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
     borderRadius: 6,
     borderWidth: 1,
+    flexShrink: 0,
   },
   escText: {
     fontSize: 11,
@@ -416,6 +434,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
     paddingHorizontal: spacing.md,
     paddingVertical: 8,
   },
@@ -423,6 +442,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
+    flexShrink: 1,
+    minWidth: 0,
   },
   metaLabel: {
     fontSize: 11,
@@ -469,15 +490,19 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   hitTextCol: {
     flex: 1,
+    minWidth: 0,
     gap: 2,
   },
   hitBreadcrumbRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 3,
+    minWidth: 0,
+    overflow: 'hidden',
   },
   hitBreadcrumbText: {
     fontSize: 10,
@@ -488,11 +513,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+    minWidth: 0,
   },
   hitTitle: {
     fontSize: 14,
     fontWeight: '700',
     flexShrink: 1,
+    minWidth: 0,
   },
   hitSnippet: {
     fontSize: 12,
@@ -510,10 +537,16 @@ const styles = StyleSheet.create({
     paddingVertical: 11,
     borderRadius: radii.md,
     borderWidth: 1,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   createQuickText: {
     fontSize: 13,
     fontWeight: '700',
+    flex: 1,
+    flexShrink: 1,
+    minWidth: 0,
   },
 });
 

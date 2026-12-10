@@ -102,7 +102,11 @@ export const UniversityEvaluationCard: React.FC<
               { backgroundColor: statusVis.dotColor },
             ]}
           />
-          <Text style={[styles.statusText, { color: statusVis.text }]}>
+          <Text
+            style={[styles.statusText, { color: statusVis.text }]}
+            numberOfLines={1}
+            ellipsizeMode="tail"
+          >
             {statusVis.label}
           </Text>
         </Pressable>
@@ -205,9 +209,11 @@ const styles = StyleSheet.create({
   },
   titleIconWrap: {
     marginTop: 2,
+    flexShrink: 0,
   },
   titleText: {
     flex: 1,
+    minWidth: 0,
     fontSize: 13.5,
     fontWeight: '600',
     lineHeight: 18,
@@ -228,15 +234,22 @@ const styles = StyleSheet.create({
     paddingHorizontal: 9,
     paddingVertical: 4,
     borderRadius: radii.pill,
+    flexShrink: 1,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   statusDot: {
     width: 6.5,
     height: 6.5,
     borderRadius: 4,
+    flexShrink: 0,
   },
   statusText: {
     fontSize: 11.5,
     fontWeight: '600',
+    flexShrink: 1,
+    minWidth: 0,
   },
   quickCheckBtn: {
     width: 24,
@@ -245,6 +258,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   dateRow: {
     flexDirection: 'row',
@@ -257,6 +271,7 @@ const styles = StyleSheet.create({
     lineHeight: 16,
     fontWeight: '500',
     flexShrink: 1,
+    minWidth: 0,
   },
   alarmInline: {
     marginLeft: 1,

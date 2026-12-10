@@ -31,6 +31,10 @@ import { LiquidGlassCard } from '../../components/glass/LiquidGlassCard';
 import { iconMetrics, radii, shadows, spacing, typography } from '../../theme/tokens';
 import { useTheme } from '../../theme/ThemeContext';
 import {
+  webModalBackdropSafeStyle,
+  webVerticalScrollStyle,
+} from '../../utils/webSafeArea';
+import {
   ALERT_OPTIONS,
   CALENDAR_COLORS,
   SHIFT_COLOR_SWATCHES,
@@ -184,6 +188,7 @@ export const CalendarEventModal: React.FC<CalendarEventModalProps> = ({
       onRequestClose={onClose}
     >
       <KeyboardAvoidingView
+        enabled={Platform.OS !== 'web'}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={[
           styles.backdrop,
@@ -192,6 +197,7 @@ export const CalendarEventModal: React.FC<CalendarEventModalProps> = ({
               ? 'rgba(5, 7, 10, 0.72)'
               : 'rgba(15, 17, 21, 0.28)',
           },
+          webModalBackdropSafeStyle,
         ]}
       >
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
@@ -219,7 +225,7 @@ export const CalendarEventModal: React.FC<CalendarEventModalProps> = ({
                   strokeWidth={2}
                 />
               </View>
-              <View>
+              <View style={styles.headerTitleCol}>
                 <Text style={[styles.title, { color: theme.textPrimary }]}>
                   {editingBlock ? 'Editar bloque' : 'Nuevo bloque'}
                 </Text>
@@ -265,7 +271,7 @@ export const CalendarEventModal: React.FC<CalendarEventModalProps> = ({
           </View>
 
           <ScrollView
-            style={{ maxHeight: scrollMaxHeight }}
+            style={[{ maxHeight: scrollMaxHeight }, webVerticalScrollStyle]}
             showsVerticalScrollIndicator
             nestedScrollEnabled
             contentContainerStyle={styles.formScroll}
@@ -643,7 +649,11 @@ export const CalendarEventModal: React.FC<CalendarEventModalProps> = ({
               pressed && { opacity: 0.88 },
             ]}
           >
-            <Text style={styles.saveBtnText}>
+            <Text
+              style={styles.saveBtnText}
+              numberOfLines={1}
+              ellipsizeMode="tail"
+            >
               {editingBlock ? 'Guardar cambios' : 'Crear en calendario'}
             </Text>
           </Pressable>
@@ -676,11 +686,18 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: spacing.sm,
   },
   headerLeft: {
+    flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
+  },
+  headerTitleCol: {
+    flex: 1,
+    minWidth: 0,
   },
   headerIconBox: {
     width: 36,
@@ -689,6 +706,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   title: {
     fontSize: 17,
@@ -701,6 +719,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+    flexShrink: 0,
   },
   iconBtn: {
     width: 32,
@@ -708,17 +727,19 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   formScroll: {
     gap: spacing.md,
     paddingBottom: 4,
   },
   titleInput: {
+    minWidth: 0,
     borderWidth: 1,
     borderRadius: radii.md,
     paddingHorizontal: spacing.md,
     height: 46,
-    fontSize: 15,
+    fontSize: Platform.OS === 'web' ? 16 : 15,
     fontWeight: '600',
   },
   sectionBlock: {
@@ -777,6 +798,7 @@ const styles = StyleSheet.create({
   },
   timeCol: {
     flex: 1,
+    minWidth: 0,
     gap: 4,
   },
   smallLabel: {
@@ -784,11 +806,12 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   timeInput: {
+    minWidth: 0,
     borderWidth: 1,
     borderRadius: radii.squircle,
     paddingHorizontal: spacing.md,
     height: 40,
-    fontSize: 15,
+    fontSize: Platform.OS === 'web' ? 16 : 15,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
@@ -813,12 +836,13 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   hexInput: {
-    width: 78,
-    height: 28,
+    width: Platform.OS === 'web' ? 92 : 78,
+    minWidth: 0,
+    height: Platform.OS === 'web' ? 34 : 28,
     borderWidth: 1,
     borderRadius: radii.squircle,
     paddingHorizontal: 8,
-    fontSize: 11,
+    fontSize: Platform.OS === 'web' ? 16 : 11,
     fontWeight: '700',
     textAlign: 'center',
   },
@@ -860,18 +884,25 @@ const styles = StyleSheet.create({
   },
   locationInput: {
     flex: 1,
-    fontSize: 13,
+    minWidth: 0,
+    fontSize: Platform.OS === 'web' ? 16 : 13,
   },
   saveBtn: {
     borderRadius: radii.md,
     height: 46,
+    paddingHorizontal: 14,
     alignItems: 'center',
     justifyContent: 'center',
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   saveBtnText: {
     color: '#FFFFFF',
     fontSize: 15,
     fontWeight: '700',
+    flexShrink: 1,
+    minWidth: 0,
   },
 });
 

@@ -130,25 +130,24 @@ export const CalendarHeaderStrip: React.FC<CalendarHeaderStripProps> = ({
 
   // Cálculo responsivo: 7 días al centro + peek de días anteriores y próximos con sombra lateral
   const { pillWidth, pillGap, peekPerSide, ribbonViewportWidth } = useMemo(() => {
-    const maxCardWidth = Math.min(windowWidth - spacing.md * 2, 928);
+    const horizontalStagePad = windowWidth < 860 ? spacing.lg * 2 : spacing.md * 2;
+    const maxCardWidth = Math.min(windowWidth - horizontalStagePad, 928);
     const arrowReserve = 52;
-    const available = Math.max(260, maxCardWidth - arrowReserve - spacing.md * 2);
-    const gap = windowWidth < 430 ? 5 : 8;
+    const available = Math.max(220, maxCardWidth - arrowReserve - spacing.md * 2 - 4);
+    const gap = windowWidth < 430 ? 4 : 8;
     // Reservamos espacio equivalente a ~8.3 píldoras (7 centrales + 0.65 peek a cada lado)
     const computedPill = Math.max(
-      34,
+      30,
       Math.min(58, Math.floor((available - gap * 7) / 8.3))
     );
     const sevenWidth = computedPill * 7 + gap * 6;
-    const peek = Math.max(
-      14,
-      Math.min(Math.round(computedPill * 0.68), Math.floor((available - sevenWidth) / 2))
-    );
+    const maxPeekThatFits = Math.max(0, Math.floor((available - sevenWidth) / 2));
+    const peek = Math.min(Math.round(computedPill * 0.68), maxPeekThatFits);
     return {
       pillWidth: computedPill,
       pillGap: gap,
       peekPerSide: peek,
-      ribbonViewportWidth: sevenWidth + peek * 2,
+      ribbonViewportWidth: Math.min(available, sevenWidth + peek * 2),
     };
   }, [windowWidth]);
 
@@ -334,6 +333,8 @@ export const CalendarHeaderStrip: React.FC<CalendarHeaderStripProps> = ({
                 styles.viewModeText,
                 { color: active ? '#FFFFFF' : theme.textSecondary },
               ]}
+              numberOfLines={1}
+              ellipsizeMode="tail"
             >
               {opt.label}
             </Text>
@@ -352,9 +353,13 @@ export const CalendarHeaderStrip: React.FC<CalendarHeaderStripProps> = ({
       style={styles.monthTrigger}
       hitSlop={8}
     >
-      <View>
+      <View style={styles.monthTriggerInner}>
         <View style={styles.monthTitleRow}>
-          <Text style={[styles.monthTitle, { color: theme.textPrimary }]}>
+          <Text
+            style={[styles.monthTitle, { color: theme.textPrimary }]}
+            numberOfLines={1}
+            ellipsizeMode="tail"
+          >
             {formatMonthYearEs(visibleMonth.year, visibleMonth.month)}
           </Text>
           <Animated.View style={chevronAnimatedStyle}>
@@ -365,18 +370,30 @@ export const CalendarHeaderStrip: React.FC<CalendarHeaderStripProps> = ({
             />
           </Animated.View>
         </View>
-        <Text style={[styles.dateSubTitle, { color: theme.textSecondary }]}>
+        <Text
+          style={[styles.dateSubTitle, { color: theme.textSecondary }]}
+          numberOfLines={1}
+          ellipsizeMode="tail"
+        >
           {formatDateHeadlineEs(selectedDateKey, todayKey)}
         </Text>
       </View>
     </Pressable>
   ) : (
     <View style={styles.monthTrigger}>
-      <View>
-        <Text style={[styles.monthTitle, { color: theme.textPrimary }]}>
+      <View style={styles.monthTriggerInner}>
+        <Text
+          style={[styles.monthTitle, { color: theme.textPrimary }]}
+          numberOfLines={1}
+          ellipsizeMode="tail"
+        >
           {formatDateHeadlineEs(selectedDateKey, todayKey)}
         </Text>
-        <Text style={[styles.dateSubTitle, { color: theme.textSecondary }]}>
+        <Text
+          style={[styles.dateSubTitle, { color: theme.textSecondary }]}
+          numberOfLines={1}
+          ellipsizeMode="tail"
+        >
           {daySummaryText || 'Calendario mensual'}
         </Text>
       </View>
@@ -401,6 +418,8 @@ export const CalendarHeaderStrip: React.FC<CalendarHeaderStripProps> = ({
               styles.pillBtnText,
               { color: CALENDAR_COLORS.coral },
             ]}
+            numberOfLines={1}
+            ellipsizeMode="tail"
           >
             Hoy
           </Text>
@@ -428,6 +447,8 @@ export const CalendarHeaderStrip: React.FC<CalendarHeaderStripProps> = ({
             styles.pillBtnText,
             { color: CALENDAR_COLORS.shiftPurple },
           ]}
+          numberOfLines={1}
+          ellipsizeMode="tail"
         >
           Bloque 6×4
         </Text>
@@ -469,6 +490,8 @@ export const CalendarHeaderStrip: React.FC<CalendarHeaderStripProps> = ({
                 : theme.textPrimary,
             },
           ]}
+          numberOfLines={1}
+          ellipsizeMode="tail"
         >
           Pendientes · {unscheduledCount}
         </Text>
@@ -888,14 +911,23 @@ const styles = StyleSheet.create({
   monthTrigger: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexShrink: 1,
+    minWidth: 0,
+  },
+  monthTriggerInner: {
+    flexShrink: 1,
+    minWidth: 0,
   },
   monthTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
+    minWidth: 0,
   },
   monthTitle: {
     fontSize: 19,
+    flexShrink: 1,
+    minWidth: 0,
     ...typography.screenTitle,
   },
   dateSubTitle: {
@@ -911,6 +943,8 @@ const styles = StyleSheet.create({
     height: 30,
     padding: 2,
     gap: 2,
+    flexShrink: 0,
+    maxWidth: '100%',
   },
   viewModeBtn: {
     flexDirection: 'row',
@@ -919,9 +953,14 @@ const styles = StyleSheet.create({
     height: 24,
     paddingHorizontal: 9,
     borderRadius: radii.pill,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   viewModeText: {
     fontSize: 11,
+    flexShrink: 1,
+    minWidth: 0,
     ...typography.bodySemiBold,
   },
   actionsRow: {
@@ -944,9 +983,14 @@ const styles = StyleSheet.create({
     height: 30,
     borderRadius: radii.pill,
     borderWidth: 1,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   pillBtnText: {
     fontSize: 11,
+    flexShrink: 1,
+    minWidth: 0,
     ...typography.bodySemiBold,
   },
   addFabBtn: {
@@ -955,6 +999,7 @@ const styles = StyleSheet.create({
     borderRadius: 15,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   addFabBtnCompactRight: {
     marginLeft: 'auto',
@@ -964,6 +1009,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     alignSelf: 'center',
+    maxWidth: '100%',
     paddingVertical: 2,
     gap: 2,
   },
@@ -972,6 +1018,7 @@ const styles = StyleSheet.create({
     height: 68,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   weekRibbonContent: {
     paddingVertical: 8,
@@ -1022,8 +1069,11 @@ const styles = StyleSheet.create({
   },
   monthLegendRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 10,
+    flex: 1,
+    minWidth: 0,
   },
   legendItem: {
     flexDirection: 'row',
@@ -1038,6 +1088,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+    flexShrink: 0,
   },
   monthNavBtn: {
     width: 26,
@@ -1046,6 +1097,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   monthWeekdayHeader: {
     flexDirection: 'row',

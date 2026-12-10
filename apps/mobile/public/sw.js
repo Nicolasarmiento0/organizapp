@@ -1,9 +1,25 @@
+const CACHE_NAME = 'organiza-pwa-v4';
+
 self.addEventListener('install', () => {
   self.skipWaiting();
 });
 
 self.addEventListener('activate', (event) => {
-  event.waitUntil(self.clients.claim());
+  event.waitUntil(
+    (async () => {
+      try {
+        const cacheKeys = await caches.keys();
+        await Promise.all(
+          cacheKeys
+            .filter((key) => key !== CACHE_NAME)
+            .map((key) => caches.delete(key))
+        );
+      } catch {
+        // Ignorar si CacheStorage no está disponible
+      }
+      await self.clients.claim();
+    })()
+  );
 });
 
 self.addEventListener('push', (event) => {

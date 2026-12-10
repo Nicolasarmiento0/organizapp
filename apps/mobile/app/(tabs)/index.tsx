@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -9,7 +10,6 @@ import {
   View,
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   ArrowRight,
   ArrowUpRight,
@@ -86,6 +86,13 @@ import {
   getUserInitials,
   resolveActiveUserId,
 } from '../../src/services/authClient';
+import {
+  PlatformSafeAreaView,
+  WEB_TAB_SAFE_EDGES,
+  webMobileDockScrollPaddingStyle,
+  webScreenSafeAreaStyle,
+  webVerticalScrollStyle,
+} from '../../src/utils/webSafeArea';
 
 type ActivityFilter = 'all' | 'calendar' | 'reminders';
 
@@ -185,10 +192,17 @@ const ModuleTileInner: React.FC<{ mod: ModuleCardItem; hovered: boolean }> = ({
           {mod.title}
         </Text>
         <View style={styles.moduleTileBottomRow}>
-          <Text style={[styles.moduleTileSub, { color: theme.textSecondary }]}>
+          <Text
+            style={[styles.moduleTileSub, { color: theme.textSecondary }]}
+            numberOfLines={1}
+            ellipsizeMode="tail"
+          >
             {mod.subtitle}
           </Text>
-          <Text style={[styles.moduleTileStat, { color: theme.textPrimary }]}>
+          <Text
+            style={[styles.moduleTileStat, { color: theme.textPrimary }]}
+            numberOfLines={1}
+          >
             {mod.stat}
           </Text>
         </View>
@@ -354,14 +368,20 @@ export default function DashboardBentoScreen() {
   const isAuthenticated = Boolean(session?.user);
 
   return (
-    <SafeAreaView
-      style={[styles.safeArea, { backgroundColor: theme.canvas }]}
-      edges={['top']}
+    <PlatformSafeAreaView
+      style={[
+        styles.safeArea,
+        { backgroundColor: theme.canvas },
+        webScreenSafeAreaStyle,
+      ]}
+      edges={WEB_TAB_SAFE_EDGES}
     >
       <ScrollView
+        style={webVerticalScrollStyle}
         contentContainerStyle={[
           styles.scrollContent,
           { paddingBottom: isDesktop ? 44 : 118 },
+          !isDesktop && webMobileDockScrollPaddingStyle,
         ]}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
@@ -393,7 +413,7 @@ export default function DashboardBentoScreen() {
                 {
                   backgroundColor: theme.card,
                   borderColor: theme.glassBorder,
-                  minWidth: isTabletOrWide ? 220 : 145,
+                  minWidth: isTabletOrWide ? 220 : 132,
                 },
                 !hasDesktopRail && styles.searchPillMobile,
               ]}
@@ -445,6 +465,8 @@ export default function DashboardBentoScreen() {
                         : theme.textPrimary,
                   },
                 ]}
+                numberOfLines={1}
+                ellipsizeMode="tail"
               >
                 {syncState.status === 'syncing'
                   ? 'Sincronizando...'
@@ -495,7 +517,11 @@ export default function DashboardBentoScreen() {
                   ) : (
                     <User size={14} color={theme.textSecondary} strokeWidth={2} />
                   )}
-                  <Text style={[styles.accountPillText, { color: theme.textPrimary }]}>
+                  <Text
+                    style={[styles.accountPillText, { color: theme.textPrimary }]}
+                    numberOfLines={1}
+                    ellipsizeMode="tail"
+                  >
                     {isAuthenticated ? firstName : 'Iniciar sesión'}
                   </Text>
                 </LiquidGlassBubble>
@@ -510,7 +536,11 @@ export default function DashboardBentoScreen() {
                   contentStyle={styles.newCtaBtn}
                 >
                   <Plus size={16} color={theme.accentVoltText} strokeWidth={2.3} />
-                  <Text style={[styles.newCtaText, { color: theme.accentVoltText }]}>
+                  <Text
+                    style={[styles.newCtaText, { color: theme.accentVoltText }]}
+                    numberOfLines={1}
+                    ellipsizeMode="tail"
+                  >
                     Nuevo
                   </Text>
                 </LiquidGlassBubble>
@@ -523,7 +553,11 @@ export default function DashboardBentoScreen() {
         {searchResults ? (
           <LiquidGlassCard style={styles.searchResultsCard} contentStyle={styles.searchResultsContent}>
             <View style={styles.searchResultsHeader}>
-              <Text style={[styles.searchResultsTitle, { color: theme.textPrimary }]}>
+              <Text
+                style={[styles.searchResultsTitle, { color: theme.textPrimary }]}
+                numberOfLines={1}
+                ellipsizeMode="tail"
+              >
                 Resultados para “{searchQuery.trim()}” ({totalSearchHits})
               </Text>
               <Pressable onPress={() => setSearchQuery('')}>
@@ -629,7 +663,7 @@ export default function DashboardBentoScreen() {
             contentStyle={styles.heroCardContent}
           >
             <View style={styles.cardHeaderRow}>
-              <View>
+              <View style={styles.cardTitleCol}>
                 <Text style={[styles.cardTitle, { color: theme.textPrimary }]}>
                   Resumen del Día
                 </Text>
@@ -814,7 +848,7 @@ export default function DashboardBentoScreen() {
                     containerSize={34}
                     size={17}
                   />
-                  <View>
+                  <View style={styles.cardTitleCol}>
                     <Text style={[styles.cardTitle, { color: theme.textPrimary }]}>
                       Hábitos de Hoy
                     </Text>
@@ -891,7 +925,7 @@ export default function DashboardBentoScreen() {
                             strokeWidth={2}
                           />
                         )}
-                        <View>
+                        <View style={styles.cardTitleCol}>
                           <Text style={[styles.cardTitle, { color: theme.textPrimary }]}>
                             {nextBadge ? 'Próxima Insignia' : 'Insignias'}
                           </Text>
@@ -975,7 +1009,7 @@ export default function DashboardBentoScreen() {
             {/* Actividad & Avisos */}
             <LiquidGlassCard style={styles.bentoCard} contentStyle={styles.bentoCardContent}>
               <View style={styles.cardHeaderRow}>
-                <View>
+                <View style={styles.cardTitleCol}>
                   <Text style={[styles.cardTitle, { color: theme.textPrimary }]}>
                     Actividad & Avisos
                   </Text>
@@ -1277,7 +1311,7 @@ export default function DashboardBentoScreen() {
                     containerSize={34}
                     size={17}
                   />
-                  <View>
+                  <View style={styles.cardTitleCol}>
                     <Text style={[styles.cardTitle, { color: theme.textPrimary }]}>
                       Notas Rápidas
                     </Text>
@@ -1409,6 +1443,8 @@ export default function DashboardBentoScreen() {
                                 : theme.textSecondary,
                             },
                           ]}
+                          numberOfLines={1}
+                          ellipsizeMode="tail"
                         >
                           {tagLabel}
                         </Text>
@@ -1477,13 +1513,14 @@ export default function DashboardBentoScreen() {
         onClose={() => setDayPickerHabitId(null)}
         onToggleDate={toggleBinaryHabitForDate}
       />
-    </SafeAreaView>
+    </PlatformSafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
+    overflow: 'hidden',
   },
   scrollContent: {
     width: '100%',
@@ -1504,9 +1541,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
+    flexShrink: 1,
+    minWidth: 0,
   },
   greetingCol: {
     gap: 2,
+    flexShrink: 1,
+    minWidth: 0,
   },
   greetingTitle: {
     fontSize: 26,
@@ -1541,7 +1582,8 @@ const styles = StyleSheet.create({
   },
   searchInput: {
     flex: 1,
-    fontSize: 13,
+    minWidth: 0,
+    fontSize: Platform.OS === 'web' ? 16 : 13,
     ...typography.bodyMedium,
   },
   syncPill: {
@@ -1552,14 +1594,22 @@ const styles = StyleSheet.create({
     borderRadius: radii.pill,
     paddingHorizontal: 12,
     height: 38,
+    minWidth: 0,
+    maxWidth: '100%',
+    flexShrink: 1,
+    overflow: 'hidden',
   },
   syncPillText: {
     fontSize: 12,
+    flexShrink: 1,
+    minWidth: 0,
     ...typography.bodySemiBold,
   },
   accountPillSurface: {
     borderWidth: 1,
     borderRadius: radii.pill,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   accountPill: {
     flexDirection: 'row',
@@ -1567,10 +1617,13 @@ const styles = StyleSheet.create({
     gap: 7,
     paddingHorizontal: 11,
     height: 38,
+    minWidth: 0,
+    maxWidth: '100%',
   },
   miniAvatar: {
     width: 22,
     height: 22,
+    flexShrink: 0,
     borderRadius: 11,
     alignItems: 'center',
     justifyContent: 'center',
@@ -1581,6 +1634,8 @@ const styles = StyleSheet.create({
   },
   accountPillText: {
     fontSize: 12,
+    flexShrink: 1,
+    minWidth: 0,
     ...typography.bodySemiBold,
   },
   newCtaBtn: {
@@ -1590,10 +1645,15 @@ const styles = StyleSheet.create({
     borderRadius: radii.pill,
     paddingHorizontal: 15,
     height: 38,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   newCtaText: {
     fontSize: 13,
     fontWeight: '700',
+    flexShrink: 1,
+    minWidth: 0,
   },
   searchResultsCard: {
     borderRadius: radii.lg,
@@ -1605,8 +1665,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: spacing.sm,
   },
   searchResultsTitle: {
+    flex: 1,
+    minWidth: 0,
     fontSize: 14,
     fontWeight: '700',
   },
@@ -1629,6 +1692,7 @@ const styles = StyleSheet.create({
   },
   searchHitText: {
     flex: 1,
+    minWidth: 0,
     fontSize: 13,
     fontWeight: '600',
   },
@@ -1665,6 +1729,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
+    flex: 1,
+    minWidth: 0,
+  },
+  cardTitleCol: {
+    flexShrink: 1,
+    minWidth: 0,
   },
   cardTitle: {
     fontSize: 17,
@@ -1737,6 +1807,7 @@ const styles = StyleSheet.create({
   },
   moduleTileText: {
     gap: 2,
+    minWidth: 0,
   },
   moduleTileTitle: {
     fontSize: 15,
@@ -1748,19 +1819,24 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 6,
+    minWidth: 0,
   },
   moduleTileSub: {
     fontSize: 12,
+    flexShrink: 1,
+    minWidth: 0,
     ...typography.caption,
   },
   moduleTileStat: {
     fontSize: 12,
     fontWeight: '700',
+    flexShrink: 0,
   },
   inlineLink: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
+    flexShrink: 0,
   },
   inlineLinkText: {
     fontSize: 12,
@@ -1773,6 +1849,7 @@ const styles = StyleSheet.create({
   },
   habitsChecklistCol: {
     flex: 1,
+    minWidth: 0,
     gap: spacing.xs,
   },
   habitMiniRow: {
@@ -1802,6 +1879,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   ringWrapper: {
+    flexShrink: 0,
     alignItems: 'center',
     justifyContent: 'center',
     paddingLeft: 2,
@@ -1835,6 +1913,7 @@ const styles = StyleSheet.create({
   },
   miniBadgesRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 8,
     paddingTop: 2,
@@ -1850,14 +1929,19 @@ const styles = StyleSheet.create({
   },
   filterPillsGroup: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 6,
+    maxWidth: '100%',
   },
   segmentPill: {
     paddingHorizontal: 11,
     paddingVertical: 6,
     borderRadius: radii.pill,
     borderWidth: 1,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   segmentPillText: {
     fontSize: 11,
@@ -1889,10 +1973,16 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: radii.pill,
+    minWidth: 0,
+    maxWidth: '100%',
+    flexShrink: 1,
+    overflow: 'hidden',
   },
   activityBadgeText: {
     fontSize: 11,
     fontWeight: '700',
+    flexShrink: 1,
+    minWidth: 0,
     fontVariant: ['tabular-nums'],
   },
   activityTileTitle: {
@@ -1903,15 +1993,20 @@ const styles = StyleSheet.create({
   activityTileMeta: {
     fontSize: 11,
     fontWeight: '500',
+    flexShrink: 1,
+    minWidth: 0,
   },
   noteOriginLink: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
+    minWidth: 0,
+    maxWidth: '100%',
   },
   noteRowIconBox: {
     width: 30,
     height: 30,
+    flexShrink: 0,
     borderRadius: 9,
     borderCurve: 'continuous',
     alignItems: 'center',
@@ -1984,10 +2079,15 @@ const styles = StyleSheet.create({
     paddingVertical: 5,
     borderRadius: radii.pill,
     borderWidth: 1,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   smallNewNoteText: {
     fontSize: 11,
     fontWeight: '700',
+    flexShrink: 1,
+    minWidth: 0,
   },
   notesList: {
     gap: spacing.xs,
@@ -2004,16 +2104,20 @@ const styles = StyleSheet.create({
   },
   noteRowMain: {
     flex: 1,
+    minWidth: 0,
     gap: 2,
   },
   noteTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
+    minWidth: 0,
   },
   noteTitle: {
     fontSize: 14,
     fontWeight: '600',
+    flexShrink: 1,
+    minWidth: 0,
   },
   noteExcerpt: {
     fontSize: 12,
@@ -2023,6 +2127,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 9,
     paddingVertical: 4,
     borderRadius: radii.pill,
+    flexShrink: 0,
+    maxWidth: 112,
+    overflow: 'hidden',
   },
   noteTagText: {
     fontSize: 11,

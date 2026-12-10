@@ -48,6 +48,10 @@ import {
   type Rotation6x4SlotConfig,
 } from './calendarUtils';
 import type { CreateShiftTemplateInput } from './useCalendarSchedule';
+import {
+  webModalBackdropSafeStyle,
+  webVerticalScrollStyle,
+} from '../../utils/webSafeArea';
 
 export interface ShiftPainterSheetProps {
   visible: boolean;
@@ -335,6 +339,7 @@ export const ShiftPainterSheet: React.FC<ShiftPainterSheetProps> = ({
       onRequestClose={onClose}
     >
       <KeyboardAvoidingView
+        enabled={Platform.OS !== 'web'}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={[
           styles.backdrop,
@@ -343,6 +348,7 @@ export const ShiftPainterSheet: React.FC<ShiftPainterSheetProps> = ({
               ? 'rgba(5, 7, 10, 0.72)'
               : 'rgba(15, 17, 21, 0.28)',
           },
+          webModalBackdropSafeStyle,
         ]}
       >
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
@@ -371,11 +377,19 @@ export const ShiftPainterSheet: React.FC<ShiftPainterSheetProps> = ({
                   strokeWidth={2}
                 />
               </View>
-              <View>
-                <Text style={[styles.title, { color: theme.textPrimary }]}>
+              <View style={styles.headerTitleCol}>
+                <Text
+                  style={[styles.title, { color: theme.textPrimary }]}
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                >
                   Bloque de Trabajo 6×4 & Turnos
                 </Text>
-                <Text style={[styles.subtitle, { color: theme.textSecondary }]}>
+                <Text
+                  style={[styles.subtitle, { color: theme.textSecondary }]}
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                >
                   2 Mañanas · 2 Tardes · 2 Noches · 4 Libres
                 </Text>
               </View>
@@ -430,6 +444,7 @@ export const ShiftPainterSheet: React.FC<ShiftPainterSheetProps> = ({
                       { color: active ? '#FFFFFF' : theme.textSecondary },
                     ]}
                     numberOfLines={1}
+                    ellipsizeMode="tail"
                   >
                     {t.label}
                   </Text>
@@ -441,7 +456,7 @@ export const ShiftPainterSheet: React.FC<ShiftPainterSheetProps> = ({
           {activeTab === 'rotation_6x4' ? (
             <>
               <ScrollView
-                style={{ maxHeight: scrollMaxHeightWithFooter }}
+                style={[{ maxHeight: scrollMaxHeightWithFooter }, webVerticalScrollStyle]}
                 showsVerticalScrollIndicator
                 nestedScrollEnabled
                 contentContainerStyle={styles.scrollBody}
@@ -933,7 +948,11 @@ export const ShiftPainterSheet: React.FC<ShiftPainterSheetProps> = ({
                       { backgroundColor: CALENDAR_COLORS.coral },
                     ]}
                   >
-                    <Text style={styles.bulkBtnPrimaryText}>
+                    <Text
+                      style={styles.bulkBtnPrimaryText}
+                      numberOfLines={1}
+                      ellipsizeMode="tail"
+                    >
                       Agregar bloque de trabajo 6×4
                     </Text>
                   </Pressable>
@@ -965,7 +984,7 @@ export const ShiftPainterSheet: React.FC<ShiftPainterSheetProps> = ({
             </>
           ) : activeTab === 'rest_days' ? (
             <ScrollView
-              style={{ maxHeight: scrollMaxHeightSimple }}
+              style={[{ maxHeight: scrollMaxHeightSimple }, webVerticalScrollStyle]}
               showsVerticalScrollIndicator
               nestedScrollEnabled
               contentContainerStyle={styles.scrollBody}
@@ -1053,7 +1072,7 @@ export const ShiftPainterSheet: React.FC<ShiftPainterSheetProps> = ({
             </ScrollView>
           ) : (
             <ScrollView
-              style={{ maxHeight: scrollMaxHeightSimple }}
+              style={[{ maxHeight: scrollMaxHeightSimple }, webVerticalScrollStyle]}
               showsVerticalScrollIndicator
               nestedScrollEnabled
               contentContainerStyle={styles.scrollBody}
@@ -1091,6 +1110,8 @@ export const ShiftPainterSheet: React.FC<ShiftPainterSheetProps> = ({
                         styles.newTplBtnText,
                         { color: CALENDAR_COLORS.coral },
                       ]}
+                      numberOfLines={1}
+                      ellipsizeMode="tail"
                     >
                       {showTemplateForm ? 'Cancelar' : 'Nueva'}
                     </Text>
@@ -1419,7 +1440,11 @@ export const ShiftPainterSheet: React.FC<ShiftPainterSheetProps> = ({
                       !tplName.trim() && { opacity: 0.45 },
                     ]}
                   >
-                    <Text style={styles.createTplSubmitText}>
+                    <Text
+                      style={styles.createTplSubmitText}
+                      numberOfLines={1}
+                      ellipsizeMode="tail"
+                    >
                       {editingTemplateId
                         ? 'Guardar cambios de plantilla'
                         : 'Guardar plantilla'}
@@ -1515,7 +1540,11 @@ export const ShiftPainterSheet: React.FC<ShiftPainterSheetProps> = ({
                       { backgroundColor: CALENDAR_COLORS.coral },
                     ]}
                   >
-                    <Text style={styles.bulkBtnPrimaryText}>
+                    <Text
+                      style={styles.bulkBtnPrimaryText}
+                      numberOfLines={1}
+                      ellipsizeMode="tail"
+                    >
                       {activeBrushId === 'erase'
                         ? 'Limpiar L–V'
                         : 'Pintar L–V en 1 toque'}
@@ -1542,6 +1571,8 @@ export const ShiftPainterSheet: React.FC<ShiftPainterSheetProps> = ({
                         styles.bulkBtnSecondaryText,
                         { color: theme.textPrimary },
                       ]}
+                      numberOfLines={1}
+                      ellipsizeMode="tail"
                     >
                       Limpiar semana
                     </Text>
@@ -1579,12 +1610,18 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: spacing.sm,
   },
   headerLeft: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
     flex: 1,
+    minWidth: 0,
+  },
+  headerTitleCol: {
+    flex: 1,
+    minWidth: 0,
   },
   headerBadge: {
     width: 36,
@@ -1593,6 +1630,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   title: {
     fontSize: 17,
@@ -1607,6 +1645,7 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   tabsBar: {
     flexDirection: 'row',
@@ -1622,10 +1661,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 6,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   tabText: {
     fontSize: 12,
     fontWeight: '700',
+    flexShrink: 1,
+    minWidth: 0,
   },
   scrollBody: {
     gap: spacing.md,
@@ -1643,12 +1687,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
   },
   sectionLabel: {
     fontSize: 11,
     fontWeight: '700',
     textTransform: 'uppercase',
     letterSpacing: 0.5,
+    flexShrink: 1,
+    minWidth: 0,
   },
   smallLabel: {
     fontSize: 11,
@@ -1663,17 +1710,23 @@ const styles = StyleSheet.create({
     paddingVertical: 5,
     borderRadius: radii.pill,
     borderWidth: 1,
+    flexShrink: 0,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   newTplBtnText: {
     fontSize: 11,
     fontWeight: '700',
+    flexShrink: 1,
+    minWidth: 0,
   },
   brushesRow: {
     gap: 8,
     paddingVertical: 2,
   },
   brushCard: {
-    minWidth: 168,
+    minWidth: 150,
     paddingHorizontal: 12,
     paddingVertical: 10,
     borderRadius: radii.md,
@@ -1684,6 +1737,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+    minWidth: 0,
   },
   brushBottomRow: {
     flexDirection: 'row',
@@ -1695,9 +1749,11 @@ const styles = StyleSheet.create({
     width: 8,
     height: 8,
     borderRadius: 4,
+    flexShrink: 0,
   },
   brushName: {
     flex: 1,
+    minWidth: 0,
     fontSize: 13,
     fontWeight: '700',
   },
@@ -1730,11 +1786,12 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   creatorInput: {
+    minWidth: 0,
     borderWidth: 1,
     borderRadius: radii.squircle,
     paddingHorizontal: 12,
     height: 40,
-    fontSize: 14,
+    fontSize: Platform.OS === 'web' ? 16 : 14,
   },
   creatorTimeRow: {
     flexDirection: 'row',
@@ -1743,13 +1800,15 @@ const styles = StyleSheet.create({
   },
   timeColField: {
     flex: 1,
+    minWidth: 0,
   },
   creatorTimeInput: {
+    minWidth: 0,
     borderWidth: 1,
     borderRadius: radii.squircle,
     paddingHorizontal: 12,
     height: 38,
-    fontSize: 14,
+    fontSize: Platform.OS === 'web' ? 16 : 14,
     fontWeight: '600',
     textAlign: 'center',
     fontVariant: ['tabular-nums'],
@@ -1776,12 +1835,13 @@ const styles = StyleSheet.create({
     transform: [{ scale: 1.12 }],
   },
   hexMiniInput: {
-    width: 74,
-    height: 26,
+    width: Platform.OS === 'web' ? 92 : 74,
+    minWidth: 0,
+    height: Platform.OS === 'web' ? 34 : 26,
     borderWidth: 1,
     borderRadius: radii.xs,
     paddingHorizontal: 6,
-    fontSize: 11,
+    fontSize: Platform.OS === 'web' ? 16 : 11,
     fontWeight: '700',
     textAlign: 'center',
   },
@@ -1812,14 +1872,20 @@ const styles = StyleSheet.create({
   },
   createTplSubmit: {
     height: 38,
+    paddingHorizontal: 12,
     borderRadius: radii.squircle,
     alignItems: 'center',
     justifyContent: 'center',
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   createTplSubmitText: {
     color: '#FFFFFF',
     fontSize: 13,
     fontWeight: '700',
+    flexShrink: 1,
+    minWidth: 0,
   },
   daysGrid: {
     flexDirection: 'row',
@@ -1873,15 +1939,22 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 12,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   bulkBtnPrimaryText: {
     color: '#FFFFFF',
     fontSize: 13,
     fontWeight: '700',
+    flexShrink: 1,
+    minWidth: 0,
   },
   bulkBtnSecondaryText: {
     fontSize: 13,
     fontWeight: '600',
+    flexShrink: 1,
+    minWidth: 0,
   },
   clearBtn: {
     width: 44,
@@ -1890,6 +1963,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   previewBanner: {
     padding: spacing.md,
@@ -1926,11 +2000,11 @@ const styles = StyleSheet.create({
   },
   rotationDateCol: {
     flex: 1,
-    minWidth: 135,
+    minWidth: 132,
   },
   rotationHorizonCol: {
     flex: 1.5,
-    minWidth: 200,
+    minWidth: 156,
   },
   horizonRow: {
     flexDirection: 'row',
@@ -1944,6 +2018,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 4,
+    minWidth: 0,
+    overflow: 'hidden',
   },
   horizonChipText: {
     fontSize: 11,
@@ -1958,9 +2034,11 @@ const styles = StyleSheet.create({
   },
   customRangeField: {
     flex: 1.4,
+    minWidth: 0,
   },
   customDaysField: {
     flex: 1,
+    minWidth: 0,
   },
   slotCard: {
     padding: spacing.md,
@@ -1995,20 +2073,22 @@ const styles = StyleSheet.create({
   },
   slotTitleInput: {
     flex: 2,
+    minWidth: 0,
     borderWidth: 1,
     borderRadius: radii.squircle,
     paddingHorizontal: 10,
     height: 36,
-    fontSize: 13,
+    fontSize: Platform.OS === 'web' ? 16 : 13,
     fontWeight: '600',
   },
   slotTimeInput: {
-    width: 66,
+    width: Platform.OS === 'web' ? 76 : 66,
+    minWidth: 0,
     borderWidth: 1,
     borderRadius: radii.squircle,
     paddingHorizontal: 6,
     height: 36,
-    fontSize: 12,
+    fontSize: Platform.OS === 'web' ? 16 : 12,
     fontWeight: '700',
     textAlign: 'center',
     fontVariant: ['tabular-nums'],
@@ -2036,9 +2116,11 @@ const styles = StyleSheet.create({
     borderRadius: radii.squircle,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   restWindowTextCol: {
     flex: 1,
+    minWidth: 0,
     gap: 2,
   },
   restWindowRange: {

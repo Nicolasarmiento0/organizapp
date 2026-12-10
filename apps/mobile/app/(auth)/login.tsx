@@ -10,7 +10,6 @@ import {
   View,
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   ArrowRight,
   Eye,
@@ -28,6 +27,12 @@ import { LiquidGlassCard } from '../../src/components/glass/LiquidGlassCard';
 import { AppLogo } from '../../src/components/brand/AppLogo';
 import { API_BASE_URL, authClient } from '../../src/services/authClient';
 import { hydrateWorkspaceFromCloud } from '../../src/db/sync';
+import {
+  PlatformSafeAreaView,
+  WEB_FULL_SAFE_EDGES,
+  webFullScreenSafeAreaStyle,
+  webVerticalScrollStyle,
+} from '../../src/utils/webSafeArea';
 
 type ApiHealthState = 'checking' | 'online' | 'offline';
 
@@ -245,12 +250,20 @@ export default function LoginScreen() {
   };
 
   return (
-    <SafeAreaView style={[styles.safeArea, { backgroundColor: theme.canvas }]}>
+    <PlatformSafeAreaView
+      style={[
+        styles.safeArea,
+        { backgroundColor: theme.canvas },
+        webFullScreenSafeAreaStyle,
+      ]}
+      edges={WEB_FULL_SAFE_EDGES}
+    >
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={styles.flex}
       >
         <ScrollView
+          style={webVerticalScrollStyle}
           contentContainerStyle={styles.scrollContent}
           keyboardShouldPersistTaps="handled"
         >
@@ -287,7 +300,11 @@ export default function LoginScreen() {
                     },
                   ]}
                 />
-                <Text style={[styles.healthText, { color: theme.textSecondary }]}>
+                <Text
+                  style={[styles.healthText, { color: theme.textSecondary }]}
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                >
                   {apiHealth === 'online'
                     ? 'API Conectada'
                     : apiHealth === 'offline'
@@ -364,6 +381,8 @@ export default function LoginScreen() {
                         : theme.textSecondary,
                     },
                   ]}
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
                 >
                   Iniciar Sesión
                 </Text>
@@ -389,6 +408,8 @@ export default function LoginScreen() {
                         : theme.textSecondary,
                     },
                   ]}
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
                 >
                   Crear Cuenta
                 </Text>
@@ -525,6 +546,8 @@ export default function LoginScreen() {
                   styles.primaryButtonText,
                   { color: theme.accentPrimaryText },
                 ]}
+                numberOfLines={1}
+                ellipsizeMode="tail"
               >
                 {isSubmitting
                   ? 'Conectando...'
@@ -541,39 +564,47 @@ export default function LoginScreen() {
           </LiquidGlassCard>
         </ScrollView>
       </KeyboardAvoidingView>
-    </SafeAreaView>
+    </PlatformSafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
+    overflow: 'hidden',
   },
   flex: {
     flex: 1,
+    minWidth: 0,
   },
   scrollContent: {
     width: '100%',
     maxWidth: 460,
     alignSelf: 'center',
-    paddingHorizontal: spacing.xl,
+    paddingHorizontal: spacing.lg,
     paddingVertical: spacing.xxl,
     gap: spacing.xl,
   },
   topBar: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: spacing.sm,
   },
   topRightRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
+    flexShrink: 1,
+    minWidth: 0,
+    maxWidth: '100%',
   },
   brandLockup: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
+    flexShrink: 0,
   },
   brandTitle: {
     fontSize: 18,
@@ -588,19 +619,27 @@ const styles = StyleSheet.create({
     borderRadius: radii.pill,
     paddingHorizontal: 11,
     height: 36,
+    minWidth: 0,
+    maxWidth: '100%',
+    flexShrink: 1,
+    overflow: 'hidden',
   },
   healthDot: {
     width: 7,
     height: 7,
     borderRadius: 4,
+    flexShrink: 0,
   },
   healthText: {
     fontSize: 11,
     fontWeight: '600',
+    flexShrink: 1,
+    minWidth: 0,
   },
   themeBtn: {
     width: 38,
     height: 38,
+    flexShrink: 0,
     borderRadius: 19,
     borderWidth: 1,
     alignItems: 'center',
@@ -637,13 +676,19 @@ const styles = StyleSheet.create({
   },
   modeToggleBtn: {
     flex: 1,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
     paddingVertical: 9,
+    paddingHorizontal: 8,
     borderRadius: radii.squircle,
     alignItems: 'center',
   },
   modeToggleText: {
     fontSize: 13,
     fontWeight: '700',
+    flexShrink: 1,
+    minWidth: 0,
   },
   inputGroup: {
     gap: 6,
@@ -660,10 +705,12 @@ const styles = StyleSheet.create({
     borderRadius: radii.md,
     paddingHorizontal: spacing.md,
     height: 48,
+    minWidth: 0,
   },
   textInput: {
     flex: 1,
-    fontSize: 15,
+    minWidth: 0,
+    fontSize: Platform.OS === 'web' ? 16 : 15,
   },
   feedbackBanner: {
     borderRadius: radii.squircle,
@@ -677,6 +724,10 @@ const styles = StyleSheet.create({
     marginTop: spacing.xs,
     borderRadius: radii.md,
     height: 50,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
+    paddingHorizontal: spacing.md,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -685,6 +736,8 @@ const styles = StyleSheet.create({
   primaryButtonText: {
     fontSize: 15,
     fontWeight: '700',
+    flexShrink: 1,
+    minWidth: 0,
   },
   buttonPressed: {
     opacity: 0.85,

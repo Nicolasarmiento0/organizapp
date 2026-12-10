@@ -31,6 +31,10 @@ import {
   resolveCoursePalette,
   UNIVERSITY_COLOR_LIST,
 } from './universityUtils';
+import {
+  webModalBackdropSafeStyle,
+  webVerticalScrollStyle,
+} from '../../utils/webSafeArea';
 
 export interface UniversityCourseModalProps {
   visible: boolean;
@@ -115,6 +119,7 @@ export const UniversityCourseModal: React.FC<UniversityCourseModalProps> = ({
       onRequestClose={onClose}
     >
       <KeyboardAvoidingView
+        enabled={Platform.OS !== 'web'}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={[
           styles.backdrop,
@@ -125,6 +130,7 @@ export const UniversityCourseModal: React.FC<UniversityCourseModalProps> = ({
               ? 'rgba(5, 7, 10, 0.74)'
               : 'rgba(15, 17, 21, 0.30)',
           },
+          webModalBackdropSafeStyle,
         ]}
       >
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
@@ -143,7 +149,7 @@ export const UniversityCourseModal: React.FC<UniversityCourseModalProps> = ({
                 containerSize={36}
                 size={18}
               />
-              <View>
+              <View style={styles.headerTitleCol}>
                 <Text style={[styles.sheetTitle, { color: theme.textPrimary }]}>
                   {isEditing ? 'Editar Ramo' : 'Nuevo Ramo'}
                 </Text>
@@ -168,7 +174,11 @@ export const UniversityCourseModal: React.FC<UniversityCourseModalProps> = ({
           </View>
 
           <ScrollView
-            style={[styles.formScrollView, { maxHeight: scrollMaxHeight }]}
+            style={[
+              styles.formScrollView,
+              { maxHeight: scrollMaxHeight },
+              webVerticalScrollStyle,
+            ]}
             showsVerticalScrollIndicator
             nestedScrollEnabled
             keyboardShouldPersistTaps="handled"
@@ -315,6 +325,8 @@ export const UniversityCourseModal: React.FC<UniversityCourseModalProps> = ({
                         styles.secondaryActionText,
                         { color: theme.textPrimary },
                       ]}
+                      numberOfLines={1}
+                      ellipsizeMode="tail"
                     >
                       {course.isArchived
                         ? 'Restaurar ramo'
@@ -350,6 +362,8 @@ export const UniversityCourseModal: React.FC<UniversityCourseModalProps> = ({
                         styles.secondaryActionText,
                         { color: theme.danger },
                       ]}
+                      numberOfLines={1}
+                      ellipsizeMode="tail"
                     >
                       {confirmDelete ? 'Confirmar borrar' : 'Eliminar'}
                     </Text>
@@ -372,6 +386,8 @@ export const UniversityCourseModal: React.FC<UniversityCourseModalProps> = ({
             >
               <Text
                 style={[styles.cancelBtnText, { color: theme.textSecondary }]}
+                numberOfLines={1}
+                ellipsizeMode="tail"
               >
                 Cancelar
               </Text>
@@ -389,6 +405,8 @@ export const UniversityCourseModal: React.FC<UniversityCourseModalProps> = ({
                   styles.saveBtnText,
                   { color: theme.accentPrimaryText },
                 ]}
+                numberOfLines={1}
+                ellipsizeMode="tail"
               >
                 {isEditing ? 'Guardar cambios' : 'Crear ramo'}
               </Text>
@@ -430,6 +448,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.sm,
     flex: 1,
+    minWidth: 0,
+  },
+  headerTitleCol: {
+    flex: 1,
+    minWidth: 0,
   },
   sheetTitle: {
     fontSize: 16,
@@ -445,6 +468,7 @@ const styles = StyleSheet.create({
     borderRadius: radii.pill,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   formScrollView: {
     flexShrink: 1,
@@ -464,6 +488,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 8,
+    maxWidth: '100%',
+    minWidth: 0,
+    overflow: 'hidden',
   },
   previewPillText: {
     fontSize: 13,
@@ -477,11 +504,12 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   input: {
+    minWidth: 0,
     borderWidth: 1,
     borderRadius: radii.md,
     paddingHorizontal: spacing.md,
     height: 44,
-    fontSize: 14,
+    fontSize: Platform.OS === 'web' ? 16 : 14,
   },
   colorRow: {
     flexDirection: 'row',
@@ -528,10 +556,15 @@ const styles = StyleSheet.create({
     borderRadius: radii.pill,
     paddingHorizontal: 12,
     paddingVertical: 8,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   secondaryActionText: {
     fontSize: 12,
     fontWeight: '600',
+    flexShrink: 1,
+    minWidth: 0,
   },
   footerRow: {
     flexDirection: 'row',
@@ -547,10 +580,15 @@ const styles = StyleSheet.create({
     height: 40,
     alignItems: 'center',
     justifyContent: 'center',
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   cancelBtnText: {
     fontSize: 13,
     fontWeight: '600',
+    flexShrink: 1,
+    minWidth: 0,
   },
   saveBtn: {
     borderRadius: radii.pill,
@@ -558,10 +596,15 @@ const styles = StyleSheet.create({
     height: 40,
     alignItems: 'center',
     justifyContent: 'center',
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   saveBtnText: {
     fontSize: 13,
     fontWeight: '700',
+    flexShrink: 1,
+    minWidth: 0,
   },
 });
 

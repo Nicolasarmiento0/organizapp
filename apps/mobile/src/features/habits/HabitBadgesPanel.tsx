@@ -135,7 +135,7 @@ export const HabitBadgesPanel: React.FC<HabitBadgesPanelProps> = ({
     <LiquidGlassCard style={styles.card} contentStyle={styles.content}>
       {/* Header */}
       <View style={styles.headerRow}>
-        <View style={{ flex: 1 }}>
+        <View style={styles.headerTitleCol}>
           <Text style={[styles.title, { color: theme.textPrimary }]}>
             Insignias de Cumplimiento
           </Text>
@@ -207,6 +207,8 @@ export const HabitBadgesPanel: React.FC<HabitBadgesPanelProps> = ({
                       : theme.textSecondary,
                   },
                 ]}
+                numberOfLines={1}
+                ellipsizeMode="tail"
               >
                 {tab.label}
               </Text>
@@ -245,7 +247,8 @@ export const HabitBadgesPanel: React.FC<HabitBadgesPanelProps> = ({
               style={[
                 styles.badgeTile,
                 {
-                  width: isWide ? '23.4%' : '48.6%',
+                  width: isWide ? '23.2%' : '48%',
+                  minWidth: isWide ? 0 : 132,
                   backgroundColor: theme.cardElevated,
                   borderColor: isSelected
                     ? theme.accentPrimary
@@ -345,7 +348,11 @@ export const HabitBadgesPanel: React.FC<HabitBadgesPanelProps> = ({
             },
           ]}
         >
-          <Text style={[styles.expandBtnText, { color: theme.textPrimary }]}>
+          <Text
+            style={[styles.expandBtnText, { color: theme.textPrimary }]}
+            numberOfLines={1}
+            ellipsizeMode="tail"
+          >
             {expanded
               ? 'Ver menos'
               : `Ver todas (${filteredBadges.length} insignias)`}
@@ -433,6 +440,8 @@ export const HabitBadgesPanel: React.FC<HabitBadgesPanelProps> = ({
                         : BADGE_TIER_META[inspectedBadge.tier].accentColor,
                   },
                 ]}
+                numberOfLines={1}
+                ellipsizeMode="tail"
               >
                 Ver animación
               </Text>
@@ -449,6 +458,8 @@ export const HabitBadgesPanel: React.FC<HabitBadgesPanelProps> = ({
                   styles.detailBadgeText,
                   { color: theme.textPrimary },
                 ]}
+                numberOfLines={1}
+                ellipsizeMode="tail"
               >
                 {inspectedBadge.subtitleLabel}
               </Text>
@@ -473,6 +484,10 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: spacing.sm,
   },
+  headerTitleCol: {
+    flex: 1,
+    minWidth: 0,
+  },
   title: {
     fontSize: 17,
     ...typography.cardTitle,
@@ -489,6 +504,9 @@ const styles = StyleSheet.create({
     paddingVertical: 5,
     borderRadius: radii.pill,
     borderWidth: 1,
+    flexShrink: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   counterText: {
     fontSize: 12,
@@ -505,10 +523,15 @@ const styles = StyleSheet.create({
     paddingVertical: 5,
     borderRadius: radii.pill,
     borderWidth: 1,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   tabChipText: {
     fontSize: 11,
     fontWeight: '600',
+    flexShrink: 1,
+    minWidth: 0,
   },
   grid: {
     flexDirection: 'row',
@@ -521,12 +544,16 @@ const styles = StyleSheet.create({
     padding: spacing.sm,
     alignItems: 'center',
     gap: 6,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   tierMiniPill: {
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: radii.pill,
     borderWidth: 1,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   badgeTitle: {
     fontSize: 12,
@@ -561,14 +588,21 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: radii.pill,
     paddingVertical: 8,
+    paddingHorizontal: 14,
     alignItems: 'center',
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   expandBtnText: {
     fontSize: 12,
     fontWeight: '600',
+    flexShrink: 1,
+    minWidth: 0,
   },
   detailStrip: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing.sm,
@@ -579,6 +613,7 @@ const styles = StyleSheet.create({
   },
   detailTextCol: {
     flex: 1,
+    minWidth: 0,
     gap: 2,
   },
   detailTitleRow: {
@@ -607,11 +642,16 @@ const styles = StyleSheet.create({
     paddingHorizontal: 9,
     paddingVertical: 5,
     borderRadius: radii.pill,
+    flexShrink: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   detailBadgeText: {
     fontSize: 11,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
+    flexShrink: 1,
+    minWidth: 0,
   },
 });
 

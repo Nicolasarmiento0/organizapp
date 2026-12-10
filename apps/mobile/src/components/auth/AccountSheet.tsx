@@ -33,6 +33,7 @@ import {
   syncWithCloudflareD1,
   type SyncStatusSnapshot,
 } from '../../db/sync';
+import { webModalBackdropSafeStyle } from '../../utils/webSafeArea';
 
 interface AccountSheetContextValue {
   openAccountSheet: () => void;
@@ -114,6 +115,7 @@ export const AccountSheet: React.FC<{
               ? 'rgba(5, 7, 10, 0.72)'
               : 'rgba(15, 17, 21, 0.28)',
           },
+          webModalBackdropSafeStyle,
         ]}
       >
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
@@ -128,7 +130,11 @@ export const AccountSheet: React.FC<{
           <View style={styles.headerRow}>
             <View style={styles.headerBrandRow}>
               <AppLogo size={26} />
-              <Text style={[styles.headerTitle, { color: theme.textPrimary }]}>
+              <Text
+                style={[styles.headerTitle, { color: theme.textPrimary }]}
+                numberOfLines={1}
+                ellipsizeMode="tail"
+              >
                 Cuenta & Sincronización
               </Text>
             </View>
@@ -281,7 +287,11 @@ export const AccountSheet: React.FC<{
                   color={theme.accentPrimaryLink}
                   strokeWidth={1.9}
                 />
-                <Text style={[styles.themeToggleText, { color: theme.textPrimary }]}>
+                <Text
+                  style={[styles.themeToggleText, { color: theme.textPrimary }]}
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                >
                   Widgets iPhone (Scriptable & Atajos)
                 </Text>
               </View>
@@ -313,7 +323,11 @@ export const AccountSheet: React.FC<{
               ) : (
                 <Sun size={16} color={theme.textPrimary} strokeWidth={1.9} />
               )}
-              <Text style={[styles.themeToggleText, { color: theme.textPrimary }]}>
+              <Text
+                style={[styles.themeToggleText, { color: theme.textPrimary }]}
+                numberOfLines={1}
+                ellipsizeMode="tail"
+              >
                 Apariencia: {isDark ? 'Titanium Dark' : 'Titanium Light'}
               </Text>
             </View>
@@ -391,19 +405,25 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: spacing.sm,
   },
   headerBrandRow: {
+    flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
   },
   headerTitle: {
+    flexShrink: 1,
+    minWidth: 0,
     fontSize: 17,
     ...typography.cardTitle,
   },
   closeButton: {
     width: 32,
     height: 32,
+    flexShrink: 0,
     borderRadius: radii.pill,
     alignItems: 'center',
     justifyContent: 'center',
@@ -419,6 +439,7 @@ const styles = StyleSheet.create({
   avatarCircle: {
     width: 44,
     height: 44,
+    flexShrink: 0,
     borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
@@ -430,6 +451,7 @@ const styles = StyleSheet.create({
   },
   profileInfo: {
     flex: 1,
+    minWidth: 0,
     gap: 2,
   },
   profileName: {
@@ -443,6 +465,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
+    flexShrink: 0,
     borderWidth: 1,
     borderRadius: radii.pill,
     paddingHorizontal: 9,
@@ -463,6 +486,7 @@ const styles = StyleSheet.create({
   },
   syncTextCol: {
     flex: 1,
+    minWidth: 0,
     gap: 2,
   },
   infoTitle: {
@@ -477,6 +501,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+    flexShrink: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
     borderWidth: 1,
     borderRadius: radii.pill,
     paddingHorizontal: 12,
@@ -490,21 +517,27 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: spacing.sm,
     borderWidth: 1,
     borderRadius: radii.md,
     paddingHorizontal: spacing.md,
     paddingVertical: 12,
   },
   themeToggleLeft: {
+    flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
   },
   themeToggleText: {
+    flexShrink: 1,
+    minWidth: 0,
     fontSize: 13,
     fontWeight: '600',
   },
   themeToggleAction: {
+    flexShrink: 0,
     fontSize: 12,
     fontWeight: '600',
   },
@@ -512,6 +545,10 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: radii.md,
     height: 44,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
+    paddingHorizontal: spacing.md,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -520,6 +557,8 @@ const styles = StyleSheet.create({
   signOutText: {
     fontSize: 14,
     fontWeight: '700',
+    flexShrink: 1,
+    minWidth: 0,
   },
 });
 

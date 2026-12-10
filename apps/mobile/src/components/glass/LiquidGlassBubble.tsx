@@ -806,6 +806,9 @@ export const LiquidGlassRailCapsule: React.FC<LiquidGlassRailCapsuleProps> = ({
 const styles = StyleSheet.create({
   pressableBase: {
     position: 'relative',
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   clippedEffectsHost: {
     ...StyleSheet.absoluteFillObject,
@@ -815,6 +818,8 @@ const styles = StyleSheet.create({
   childrenLayer: {
     position: 'relative',
     zIndex: 2,
+    minWidth: 0,
+    maxWidth: '100%',
   },
   glassOverlay: {
     ...StyleSheet.absoluteFillObject,
@@ -864,6 +869,7 @@ const styles = StyleSheet.create({
   railCircleBtn: {
     width: RAIL_ITEM_SIZE,
     height: RAIL_ITEM_SIZE,
+    flexShrink: 0,
     borderRadius: RAIL_ITEM_SIZE / 2,
     alignItems: 'center',
     justifyContent: 'center',

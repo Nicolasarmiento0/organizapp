@@ -500,7 +500,7 @@ const styles = StyleSheet.create({
   },
   titleBlock: {
     flex: 1,
-    minWidth: 160,
+    minWidth: 140,
     gap: 2,
   },
   title: {
@@ -516,6 +516,8 @@ const styles = StyleSheet.create({
     borderRadius: radii.pill,
     padding: 3,
     gap: 2,
+    flexShrink: 0,
+    maxWidth: '100%',
   },
   rangeBtn: {
     paddingHorizontal: 9,
@@ -532,6 +534,8 @@ const styles = StyleSheet.create({
   },
   filterChip: {
     maxWidth: 160,
+    minWidth: 0,
+    overflow: 'hidden',
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: radii.pill,
@@ -562,6 +566,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: 6,
+    overflow: 'hidden',
+    maxWidth: '100%',
   },
   weekRailCol: {
     width: 12,
@@ -600,8 +606,11 @@ const styles = StyleSheet.create({
   },
   inspectorLeft: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 6,
+    flexShrink: 1,
+    minWidth: 0,
   },
   inspectorDate: {
     fontSize: 12,

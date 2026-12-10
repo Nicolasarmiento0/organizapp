@@ -1,4 +1,11 @@
-import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
 import { Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import { getThemePalette, type ThemeMode, type ThemePalette } from './tokens';
@@ -69,15 +76,49 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     });
   }, []);
 
+  const theme = useMemo(() => getThemePalette(mode), [mode]);
+
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof document === 'undefined') {
+      return;
+    }
+
+    const bgColor = theme.canvas;
+    document.documentElement.style.backgroundColor = bgColor;
+    document.documentElement.style.colorScheme = mode;
+    if (document.body) {
+      document.body.style.backgroundColor = bgColor;
+    }
+
+    const existingMetas = Array.from(
+      document.querySelectorAll('meta[name="theme-color"]')
+    );
+    if (existingMetas.length === 0) {
+      const meta = document.createElement('meta');
+      meta.setAttribute('name', 'theme-color');
+      meta.setAttribute('content', bgColor);
+      document.head.appendChild(meta);
+    } else {
+      existingMetas.forEach((meta, index) => {
+        if (index === 0) {
+          meta.removeAttribute('media');
+          meta.setAttribute('content', bgColor);
+        } else {
+          meta.remove();
+        }
+      });
+    }
+  }, [mode, theme.canvas]);
+
   const value = useMemo<ThemeContextValue>(
     () => ({
       mode,
       isDark: mode === 'dark',
-      theme: getThemePalette(mode),
+      theme,
       setMode,
       toggleTheme,
     }),
-    [mode, setMode, toggleTheme]
+    [mode, theme, setMode, toggleTheme]
   );
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;

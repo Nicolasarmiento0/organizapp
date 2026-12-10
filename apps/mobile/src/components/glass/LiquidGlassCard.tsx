@@ -64,6 +64,7 @@ export const LiquidGlassCard: React.FC<LiquidGlassCardProps> = ({
         />
         <View
           style={[
+            styles.innerContent,
             !noPadding && styles.defaultPadding,
             fillHeight && styles.fillHeight,
             contentStyle,
@@ -96,6 +97,7 @@ export const LiquidGlassCard: React.FC<LiquidGlassCardProps> = ({
           />
           <View
             style={[
+              styles.innerContent,
               { backgroundColor: theme.glassFill },
               !noPadding && styles.defaultPadding,
               fillHeight && styles.fillHeight,
@@ -133,6 +135,7 @@ export const LiquidGlassCard: React.FC<LiquidGlassCardProps> = ({
       />
       <View
         style={[
+          styles.innerContent,
           !noPadding && styles.defaultPadding,
           fillHeight && styles.fillHeight,
           contentStyle,
@@ -148,18 +151,27 @@ const styles = StyleSheet.create({
   outerShadow: {
     borderRadius: radii.lg,
     borderCurve: 'continuous',
+    minWidth: 0,
+    maxWidth: '100%',
   },
   iosBlurContainer: {
     borderRadius: radii.lg,
     borderCurve: 'continuous',
     overflow: 'hidden',
     borderWidth: 1,
+    minWidth: 0,
+    maxWidth: '100%',
   },
   surfaceBase: {
     borderRadius: radii.lg,
     borderCurve: 'continuous',
     overflow: 'hidden',
     borderWidth: 1,
+    minWidth: 0,
+    maxWidth: '100%',
+  },
+  innerContent: {
+    minWidth: 0,
   },
   specularTopHighlight: {
     position: 'absolute',

@@ -418,7 +418,11 @@ export const MiniCalendarBento: React.FC<MiniCalendarBentoProps> = ({
                 },
               ]}
             >
-              <Text style={[styles.openBtnText, { color: CALENDAR_COLORS.coral }]}>
+              <Text
+                style={[styles.openBtnText, { color: CALENDAR_COLORS.coral }]}
+                numberOfLines={1}
+                ellipsizeMode="tail"
+              >
                 {openFullCalendarLabel}
               </Text>
               <ArrowRight size={13} color={CALENDAR_COLORS.coral} strokeWidth={2.3} />
@@ -698,12 +702,16 @@ const styles = StyleSheet.create({
   },
   monthHeadline: {
     fontSize: 20,
+    flexShrink: 1,
+    minWidth: 0,
     ...typography.screenTitle,
   },
   controlsRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+    flexShrink: 0,
+    maxWidth: '100%',
   },
   segmentedNav: {
     flexDirection: 'row',
@@ -712,12 +720,14 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     height: 30,
     paddingHorizontal: 3,
+    flexShrink: 0,
   },
   segArrowBtn: {
     width: 26,
     height: 24,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   segTodayBtn: {
     paddingHorizontal: 8,
@@ -737,9 +747,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     borderRadius: radii.pill,
     borderWidth: 1,
+    flexShrink: 0,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   openBtnText: {
     fontSize: 11,
+    flexShrink: 1,
+    minWidth: 0,
     ...typography.bodyBold,
   },
   weekHeaderRow: {
@@ -813,19 +829,26 @@ const styles = StyleSheet.create({
     height: 15,
     paddingHorizontal: 4,
     borderRadius: 4,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   secondaryDot: {
     width: 4,
     height: 4,
     borderRadius: 2,
+    flexShrink: 0,
   },
   deadlinePulseDot: {
     width: 4.5,
     height: 4.5,
     borderRadius: 2.25,
+    flexShrink: 0,
   },
   secondaryText: {
     flex: 1,
+    flexShrink: 1,
+    minWidth: 0,
     fontSize: 9.5,
     fontWeight: '600',
   },
@@ -852,6 +875,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 4,
     paddingHorizontal: 4,
+    overflow: 'hidden',
   },
   spanIconBadge: {
     width: 12,
@@ -859,9 +883,12 @@ const styles = StyleSheet.create({
     borderRadius: 3,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   spanBarText: {
     flex: 1,
+    flexShrink: 1,
+    minWidth: 0,
     fontSize: 10,
     fontWeight: '700',
   },

@@ -154,6 +154,8 @@ export const UniversityBoardView: React.FC<UniversityBoardViewProps> = ({
                         : theme.textSecondary,
                   },
                 ]}
+                numberOfLines={1}
+                ellipsizeMode="tail"
               >
                 Calendario
               </Text>
@@ -188,6 +190,8 @@ export const UniversityBoardView: React.FC<UniversityBoardViewProps> = ({
                         : theme.textSecondary,
                   },
                 ]}
+                numberOfLines={1}
+                ellipsizeMode="tail"
               >
                 Por Ramo
               </Text>
@@ -228,6 +232,8 @@ export const UniversityBoardView: React.FC<UniversityBoardViewProps> = ({
                         : theme.textSecondary,
                     },
                   ]}
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
                 >
                   Archivados ({archivedCourses.length})
                 </Text>
@@ -256,6 +262,8 @@ export const UniversityBoardView: React.FC<UniversityBoardViewProps> = ({
                   styles.primaryNewText,
                   { color: theme.accentPrimaryText },
                 ]}
+                numberOfLines={1}
+                ellipsizeMode="tail"
               >
                 {courseSummaries.length > 0 ? 'Nueva evaluación' : 'Nuevo ramo'}
               </Text>
@@ -301,6 +309,8 @@ export const UniversityBoardView: React.FC<UniversityBoardViewProps> = ({
                   styles.primaryNewText,
                   { color: theme.accentPrimaryText },
                 ]}
+                numberOfLines={1}
+                ellipsizeMode="tail"
               >
                 Cargar 4 ramos base
               </Text>
@@ -320,6 +330,8 @@ export const UniversityBoardView: React.FC<UniversityBoardViewProps> = ({
               <Plus size={14} color={theme.textPrimary} strokeWidth={2.2} />
               <Text
                 style={[styles.secondaryBtnText, { color: theme.textPrimary }]}
+                numberOfLines={1}
+                ellipsizeMode="tail"
               >
                 Crear ramo manual
               </Text>
@@ -402,6 +414,8 @@ export const UniversityBoardView: React.FC<UniversityBoardViewProps> = ({
                         styles.archivedBadgeText,
                         { color: pal.pillText },
                       ]}
+                      numberOfLines={1}
+                      ellipsizeMode="tail"
                     >
                       {course.name}
                     </Text>
@@ -428,6 +442,8 @@ export const UniversityBoardView: React.FC<UniversityBoardViewProps> = ({
                         styles.restoreBtnText,
                         { color: theme.textPrimary },
                       ]}
+                      numberOfLines={1}
+                      ellipsizeMode="tail"
                     >
                       Restaurar
                     </Text>
@@ -460,6 +476,7 @@ const styles = StyleSheet.create({
     borderRadius: radii.squircle,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   titleTexts: {
     flex: 1,
@@ -488,6 +505,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     padding: 3,
     gap: 2,
+    maxWidth: '100%',
   },
   viewTabBtn: {
     flexDirection: 'row',
@@ -498,16 +516,22 @@ const styles = StyleSheet.create({
     borderRadius: radii.pill,
     borderWidth: 1,
     borderColor: 'transparent',
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   viewTabText: {
     fontSize: 12,
     fontWeight: '600',
+    flexShrink: 1,
+    minWidth: 0,
   },
   rightActions: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
     gap: spacing.xs,
+    maxWidth: '100%',
   },
   archivedPillBtn: {
     flexDirection: 'row',
@@ -517,10 +541,15 @@ const styles = StyleSheet.create({
     paddingVertical: 7,
     borderRadius: radii.pill,
     borderWidth: 1,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   archivedPillText: {
     fontSize: 12,
     fontWeight: '600',
+    flexShrink: 1,
+    minWidth: 0,
   },
   primaryNewBtn: {
     flexDirection: 'row',
@@ -529,10 +558,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: 13,
     paddingVertical: 8,
     borderRadius: radii.pill,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   primaryNewText: {
     fontSize: 12.5,
     fontWeight: '700',
+    flexShrink: 1,
+    minWidth: 0,
   },
   secondaryBtn: {
     flexDirection: 'row',
@@ -542,10 +576,15 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderRadius: radii.pill,
     borderWidth: 1,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   secondaryBtnText: {
     fontSize: 12.5,
     fontWeight: '600',
+    flexShrink: 1,
+    minWidth: 0,
   },
   emptyBoardCard: {
     alignItems: 'center',
@@ -618,10 +657,16 @@ const styles = StyleSheet.create({
     paddingHorizontal: 9,
     paddingVertical: 4,
     borderRadius: 7,
+    flexShrink: 1,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   archivedBadgeText: {
     fontSize: 12,
     fontWeight: '700',
+    flexShrink: 1,
+    minWidth: 0,
   },
   restoreBtn: {
     flexDirection: 'row',
@@ -631,10 +676,16 @@ const styles = StyleSheet.create({
     borderRadius: radii.pill,
     paddingHorizontal: 10,
     paddingVertical: 5,
+    flexShrink: 0,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   restoreBtnText: {
     fontSize: 11.5,
     fontWeight: '600',
+    flexShrink: 1,
+    minWidth: 0,
   },
 });
 

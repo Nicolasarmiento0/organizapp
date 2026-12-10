@@ -193,7 +193,11 @@ export const HabitCard: React.FC<HabitCardProps> = ({
 
             <View style={[styles.streakPill, { backgroundColor: theme.pillBg }]}>
               <Flame size={11} color={theme.accentPrimaryLink} strokeWidth={2.1} />
-              <Text style={[styles.streakText, { color: theme.textSecondary }]}>
+              <Text
+                style={[styles.streakText, { color: theme.textSecondary }]}
+                numberOfLines={1}
+                ellipsizeMode="tail"
+              >
                 {habit.computedStreak}d · Récord {habit.computedBestStreak}d
               </Text>
             </View>
@@ -234,6 +238,8 @@ export const HabitCard: React.FC<HabitCardProps> = ({
                         : theme.textSecondary,
                     },
                   ]}
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
                 >
                   Sem {habit.weeklyProgress.completedThisWeek}/
                   {habit.weeklyProgress.weeklyGoal} · {habit.weeklyProgress.weekPoints} pts
@@ -254,7 +260,11 @@ export const HabitCard: React.FC<HabitCardProps> = ({
                 ]}
               >
                 <Shield size={11} color={theme.accentPrimaryLink} strokeWidth={2.1} />
-                <Text style={[styles.statusBadgeText, { color: theme.accentPrimaryLink }]}>
+                <Text
+                  style={[styles.statusBadgeText, { color: theme.accentPrimaryLink }]}
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                >
                   Escudo de Descanso activo (racha protegida)
                 </Text>
               </View>
@@ -271,7 +281,11 @@ export const HabitCard: React.FC<HabitCardProps> = ({
                 ]}
               >
                 <PauseCircle size={11} color={theme.warning} strokeWidth={2} />
-                <Text style={[styles.statusBadgeText, { color: theme.warning }]}>
+                <Text
+                  style={[styles.statusBadgeText, { color: theme.warning }]}
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                >
                   En pausa {habit.pausedUntil ? `hasta ${habit.pausedUntil}` : ''}
                 </Text>
               </View>
@@ -438,9 +452,11 @@ const styles = StyleSheet.create({
     height: 40,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   body: {
     flex: 1,
+    minWidth: 0,
     gap: 4,
   },
   titleLine: {
@@ -448,11 +464,14 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     alignItems: 'center',
     gap: spacing.xs,
+    minWidth: 0,
   },
   title: {
     fontSize: 15,
     fontWeight: '600',
     letterSpacing: -0.2,
+    flexShrink: 1,
+    minWidth: 0,
   },
   streakPill: {
     flexDirection: 'row',
@@ -461,15 +480,22 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 2.5,
     borderRadius: radii.pill,
+    maxWidth: '100%',
+    flexShrink: 1,
+    overflow: 'hidden',
   },
   streakText: {
     fontSize: 11,
     fontWeight: '600',
     fontVariant: ['tabular-nums'],
+    flexShrink: 1,
+    minWidth: 0,
   },
   statusRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    minWidth: 0,
+    maxWidth: '100%',
   },
   statusBadge: {
     flexDirection: 'row',
@@ -479,29 +505,39 @@ const styles = StyleSheet.create({
     borderRadius: radii.pill,
     paddingHorizontal: 8,
     paddingVertical: 2.5,
+    maxWidth: '100%',
+    flexShrink: 1,
+    overflow: 'hidden',
   },
   statusBadgeText: {
     fontSize: 11,
     fontWeight: '600',
+    flexShrink: 1,
+    minWidth: 0,
   },
   binaryMetaRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
+    minWidth: 0,
   },
   metaText: {
     fontSize: 12,
     fontWeight: '500',
+    flexShrink: 1,
+    minWidth: 0,
   },
   rightControls: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+    flexShrink: 0,
   },
   quantSteps: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
+    flexShrink: 0,
   },
   stepBtn: {
     width: 28,
@@ -510,6 +546,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   stepPlusBtn: {
     flexDirection: 'row',
@@ -519,6 +556,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     borderRadius: 9,
     borderWidth: 1,
+    flexShrink: 0,
   },
   stepPlusText: {
     fontSize: 12,
@@ -531,6 +569,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
 });
 

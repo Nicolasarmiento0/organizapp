@@ -37,6 +37,7 @@ import {
 } from '../../components/icons';
 import { radii, shadows, spacing, typography } from '../../theme/tokens';
 import { useTheme } from '../../theme/ThemeContext';
+import { webModalBackdropSafeStyle } from '../../utils/webSafeArea';
 import {
   pickAndCompressImage,
   uploadCompressedImageToR2,
@@ -1483,7 +1484,7 @@ export const NoteBlockEditor: React.FC<NoteBlockEditorProps> = ({
         onRequestClose={() => setLightboxBlock(null)}
       >
         <Pressable
-          style={styles.lightboxBackdrop}
+          style={[styles.lightboxBackdrop, webModalBackdropSafeStyle]}
           onPress={() => setLightboxBlock(null)}
         >
           <Pressable
@@ -1550,25 +1551,29 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
   },
   h1Input: {
+    minWidth: 0,
     fontSize: 22,
     lineHeight: 28,
     paddingVertical: 4,
     ...typography.docTitle,
   },
   h2Input: {
+    minWidth: 0,
     fontSize: 18,
     lineHeight: 24,
     paddingVertical: 3,
     ...typography.heading2,
   },
   h3Input: {
-    fontSize: 15,
+    minWidth: 0,
+    fontSize: Platform.OS === 'web' ? 16 : 15,
     lineHeight: 21,
     paddingVertical: 2,
     ...typography.heading3,
   },
   paragraphInput: {
-    fontSize: 15,
+    minWidth: 0,
+    fontSize: Platform.OS === 'web' ? 16 : 15,
     lineHeight: 24,
     paddingVertical: 3,
     ...typography.body,
@@ -1591,7 +1596,8 @@ const styles = StyleSheet.create({
   },
   checklistInput: {
     flex: 1,
-    fontSize: 15,
+    minWidth: 0,
+    fontSize: Platform.OS === 'web' ? 16 : 15,
     lineHeight: 23,
     paddingVertical: 0,
     ...typography.body,
@@ -1617,6 +1623,7 @@ const styles = StyleSheet.create({
   },
   calloutBody: {
     flex: 1,
+    minWidth: 0,
     gap: 2,
   },
   calloutTop: {
@@ -1630,7 +1637,8 @@ const styles = StyleSheet.create({
     letterSpacing: 0.7,
   },
   calloutInput: {
-    fontSize: 14,
+    minWidth: 0,
+    fontSize: Platform.OS === 'web' ? 16 : 14,
     lineHeight: 21,
     paddingVertical: 2,
     ...typography.bodyMedium,
@@ -1654,9 +1662,9 @@ const styles = StyleSheet.create({
   },
   codeLangInput: {
     color: '#949AA6',
-    fontSize: 11,
+    fontSize: Platform.OS === 'web' ? 16 : 11,
     fontWeight: '700',
-    minWidth: 42,
+    minWidth: Platform.OS === 'web' ? 56 : 42,
     paddingVertical: 0,
   },
   codeHeaderRight: {
@@ -1680,8 +1688,9 @@ const styles = StyleSheet.create({
     padding: 4,
   },
   codeInput: {
+    minWidth: 0,
     color: '#F5F7FA',
-    fontSize: 13,
+    fontSize: Platform.OS === 'web' ? 16 : 13,
     lineHeight: 20,
     minHeight: 54,
     paddingVertical: 2,
@@ -1741,7 +1750,8 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   captionInput: {
-    fontSize: 12,
+    minWidth: 0,
+    fontSize: Platform.OS === 'web' ? 16 : 12,
     paddingVertical: 2,
     ...typography.caption,
   },

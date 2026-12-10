@@ -30,6 +30,11 @@ import {
 } from './streakEngine';
 import type { UpsertHabitInput } from './useHabitsManager';
 import { getTodayDateKey } from '../../db/client';
+import {
+  webModalBackdropSafeStyle,
+  webOnlyStyle,
+  webVerticalScrollStyle,
+} from '../../utils/webSafeArea';
 
 const WEEK_DAYS_ORDER = [
   { day: 1, label: 'L' },
@@ -193,12 +198,21 @@ export const HabitEditorSheet: React.FC<HabitEditorSheetProps> = ({
       onRequestClose={onClose}
     >
       <KeyboardAvoidingView
+        enabled={Platform.OS !== 'web'}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={[
           styles.backdrop,
+          !isMobile && webModalBackdropSafeStyle,
           isMobile && [
             styles.backdropMobile,
-            { paddingTop: Math.max(insets.top + 12, 24) },
+            Platform.OS === 'web'
+              ? webOnlyStyle({
+                  paddingTop: 'max(20px, env(safe-area-inset-top, 0px))',
+                  paddingBottom: 0,
+                  paddingLeft: 'env(safe-area-inset-left, 0px)',
+                  paddingRight: 'env(safe-area-inset-right, 0px)',
+                })
+              : { paddingTop: Math.max(insets.top + 12, 24) },
           ],
           {
             backgroundColor: isDark
@@ -256,7 +270,7 @@ export const HabitEditorSheet: React.FC<HabitEditorSheetProps> = ({
           </View>
 
           <ScrollView
-            style={styles.scrollBody}
+            style={[styles.scrollBody, webVerticalScrollStyle]}
             contentContainerStyle={[
               styles.scrollContent,
               isMobile && styles.scrollContentMobile,
@@ -321,6 +335,8 @@ export const HabitEditorSheet: React.FC<HabitEditorSheetProps> = ({
                           },
                           active && { fontWeight: '700' },
                         ]}
+                        numberOfLines={1}
+                        ellipsizeMode="tail"
                       >
                         {opt.label}
                       </Text>
@@ -636,7 +652,7 @@ export const HabitEditorSheet: React.FC<HabitEditorSheetProps> = ({
                     color={hasWeeklyGoal ? theme.accentPrimaryLink : theme.textSecondary}
                     strokeWidth={1.9}
                   />
-                  <View style={{ flex: 1 }}>
+                  <View style={{ flex: 1, minWidth: 0 }}>
                     <Text style={[styles.quantTitle, { color: theme.textPrimary }]}>
                       Objetivo semanal (opcional)
                     </Text>
@@ -756,7 +772,7 @@ export const HabitEditorSheet: React.FC<HabitEditorSheetProps> = ({
                     color={isPaused ? theme.accentPrimaryLink : theme.textSecondary}
                     strokeWidth={1.9}
                   />
-                  <View style={{ flex: 1 }}>
+                  <View style={{ flex: 1, minWidth: 0 }}>
                     <Text style={[styles.quantTitle, { color: theme.textPrimary }]}>
                       Modo Pausa (congela tu racha)
                     </Text>
@@ -832,6 +848,10 @@ export const HabitEditorSheet: React.FC<HabitEditorSheetProps> = ({
                 borderTopColor: theme.divider,
                 paddingBottom: Math.max(insets.bottom, spacing.md),
               },
+              Platform.OS === 'web' &&
+                webOnlyStyle({
+                  paddingBottom: 'max(20px, env(safe-area-inset-bottom, 0px))',
+                }),
             ]}
           >
             <View style={styles.footerActions}>
@@ -863,7 +883,11 @@ export const HabitEditorSheet: React.FC<HabitEditorSheetProps> = ({
                   pressed && { opacity: 0.88 },
                 ]}
               >
-                <Text style={[styles.saveBtnText, { color: theme.accentPrimaryText }]}>
+                <Text
+                  style={[styles.saveBtnText, { color: theme.accentPrimaryText }]}
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                >
                   {habitToEdit ? 'Guardar Cambios' : 'Crear Hábito'}
                 </Text>
               </Pressable>
@@ -955,6 +979,7 @@ const styles = StyleSheet.create({
   },
   headerTextCol: {
     flex: 1,
+    minWidth: 0,
   },
   sheetTitle: {
     fontSize: 18,
@@ -970,6 +995,7 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   sectionBlock: {
     gap: 6,
@@ -981,11 +1007,12 @@ const styles = StyleSheet.create({
     letterSpacing: 0.5,
   },
   textInput: {
+    minWidth: 0,
     borderWidth: 1,
     borderRadius: radii.md,
     paddingHorizontal: spacing.md,
     height: 44,
-    fontSize: 14,
+    fontSize: Platform.OS === 'web' ? 16 : 14,
     fontWeight: '500',
   },
   segmentBox: {
@@ -998,11 +1025,17 @@ const styles = StyleSheet.create({
     flex: 1,
     borderRadius: radii.squircle,
     paddingVertical: 9,
+    paddingHorizontal: 8,
     alignItems: 'center',
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   segmentText: {
     fontSize: 13,
     fontWeight: '600',
+    flexShrink: 1,
+    minWidth: 0,
   },
   quantBox: {
     borderWidth: 1,
@@ -1039,6 +1072,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   stepperValue: {
     minWidth: 28,
@@ -1064,12 +1098,12 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   unitInput: {
-    minWidth: 84,
-    height: 30,
+    minWidth: Platform.OS === 'web' ? 96 : 84,
+    height: Platform.OS === 'web' ? 36 : 30,
     borderRadius: radii.pill,
     borderWidth: 1,
     paddingHorizontal: 10,
-    fontSize: 12,
+    fontSize: Platform.OS === 'web' ? 16 : 12,
     fontWeight: '600',
   },
   weekDaysRow: {
@@ -1128,6 +1162,7 @@ const styles = StyleSheet.create({
   },
   pauseTitleGroup: {
     flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
@@ -1144,17 +1179,24 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   saveBtn: {
     flex: 1,
     height: 46,
+    paddingHorizontal: 14,
     borderRadius: radii.md,
     alignItems: 'center',
     justifyContent: 'center',
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   saveBtnText: {
     fontSize: 15,
     fontWeight: '700',
+    flexShrink: 1,
+    minWidth: 0,
   },
 });
 

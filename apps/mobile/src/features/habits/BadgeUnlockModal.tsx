@@ -28,6 +28,7 @@ import {
   triggerHabitHaptic,
   type BadgeCelebrationEvent,
 } from './badgeCelebration';
+import { webModalBackdropSafeStyle } from '../../utils/webSafeArea';
 
 interface NativeParticleSpec {
   id: number;
@@ -251,7 +252,10 @@ export const BadgeCelebrationHost: React.FC = () => {
         onRequestClose={handleDismiss}
       >
         {activeItem && activeBadge && activeTierMeta ? (
-          <Pressable style={styles.backdrop} onPress={handleDismiss}>
+          <Pressable
+            style={[styles.backdrop, webModalBackdropSafeStyle]}
+            onPress={handleDismiss}
+          >
             <Pressable
               style={styles.sheetWrap}
               onPress={(e) => e.stopPropagation()}

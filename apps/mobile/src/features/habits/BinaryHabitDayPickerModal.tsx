@@ -13,6 +13,7 @@ import { useTheme } from '../../theme/ThemeContext';
 import { LiquidGlassCard } from '../../components/glass/LiquidGlassCard';
 import { shiftDateKey } from './streakEngine';
 import type { EnrichedHabitItem } from './useHabitsManager';
+import { webModalBackdropSafeStyle } from '../../utils/webSafeArea';
 
 const SHORT_WEEK_LABELS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'] as const;
 
@@ -55,6 +56,7 @@ export const BinaryHabitDayPickerModal: React.FC<BinaryHabitDayPickerModalProps>
               ? 'rgba(5, 7, 10, 0.76)'
               : 'rgba(15, 17, 21, 0.30)',
           },
+          webModalBackdropSafeStyle,
         ]}
       >
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
@@ -83,7 +85,7 @@ export const BinaryHabitDayPickerModal: React.FC<BinaryHabitDayPickerModalProps>
                   strokeWidth={iconMetrics.strokeWidth}
                 />
               </View>
-              <View style={{ flex: 1 }}>
+              <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={[styles.title, { color: theme.textPrimary }]}>
                   ¿Qué día realizaste este hábito?
                 </Text>
@@ -226,6 +228,8 @@ export const BinaryHabitDayPickerModal: React.FC<BinaryHabitDayPickerModalProps>
                     styles.primaryBtnText,
                     { color: theme.accentPrimaryText },
                   ]}
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
                 >
                   Marcar Hoy y cerrar
                 </Text>
@@ -243,7 +247,11 @@ export const BinaryHabitDayPickerModal: React.FC<BinaryHabitDayPickerModalProps>
                 },
               ]}
             >
-              <Text style={[styles.secondaryBtnText, { color: theme.textPrimary }]}>
+              <Text
+                style={[styles.secondaryBtnText, { color: theme.textPrimary }]}
+                numberOfLines={1}
+                ellipsizeMode="tail"
+              >
                 Listo
               </Text>
             </Pressable>
@@ -280,6 +288,7 @@ const styles = StyleSheet.create({
   },
   headerLeft: {
     flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
@@ -292,6 +301,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   title: {
     fontSize: 16,
@@ -308,6 +318,7 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   goalBanner: {
     flexDirection: 'row',
@@ -319,6 +330,8 @@ const styles = StyleSheet.create({
     paddingVertical: 9,
   },
   goalBannerText: {
+    flex: 1,
+    minWidth: 0,
     fontSize: 12,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
@@ -329,6 +342,8 @@ const styles = StyleSheet.create({
   },
   dayButton: {
     flex: 1,
+    minWidth: 0,
+    overflow: 'hidden',
     borderWidth: 1,
     borderRadius: radii.md,
     paddingVertical: 10,
@@ -364,15 +379,21 @@ const styles = StyleSheet.create({
   primaryBtn: {
     flex: 1,
     height: 44,
+    paddingHorizontal: 14,
     borderRadius: radii.md,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   primaryBtnText: {
     fontSize: 14,
     fontWeight: '700',
+    flexShrink: 1,
+    minWidth: 0,
   },
   secondaryBtn: {
     height: 44,
@@ -381,10 +402,15 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   secondaryBtnText: {
     fontSize: 14,
     fontWeight: '600',
+    flexShrink: 1,
+    minWidth: 0,
   },
 });
 

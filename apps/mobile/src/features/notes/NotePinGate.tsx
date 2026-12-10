@@ -31,6 +31,10 @@ import {
 import { useTheme } from '../../theme/ThemeContext';
 import { resolveNoteIcon } from './noteIcons';
 import { NOTE_PIN_LENGTH, verifyNotePin } from './notePinLock';
+import {
+  webModalBackdropSafeStyle,
+  webVerticalScrollStyle,
+} from '../../utils/webSafeArea';
 
 const KEYPAD_ROWS: ReadonlyArray<ReadonlyArray<string>> = [
   ['1', '2', '3'],
@@ -500,6 +504,7 @@ export const NotePinModal: React.FC<NotePinModalProps> = ({
               ? 'rgba(5, 7, 10, 0.76)'
               : 'rgba(15, 17, 21, 0.34)',
           },
+          webModalBackdropSafeStyle,
         ]}
       >
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
@@ -552,7 +557,11 @@ export const NotePinModal: React.FC<NotePinModalProps> = ({
           </View>
 
           <ScrollView
-            style={[styles.modalScroll, { maxHeight: scrollMaxHeight }]}
+            style={[
+              styles.modalScroll,
+              { maxHeight: scrollMaxHeight },
+              webVerticalScrollStyle,
+            ]}
             showsVerticalScrollIndicator={false}
             contentContainerStyle={styles.modalScrollContent}
           >

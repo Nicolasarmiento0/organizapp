@@ -26,7 +26,11 @@ import {
 } from '../src/db/sync';
 import { authClient } from '../src/services/authClient';
 import { configureLocalNotifications } from '../src/services/notifications';
-import { registerPwaServiceWorker } from '../src/services/webPush';
+import {
+  isLocalDevelopmentHost,
+  registerPwaServiceWorker,
+  unregisterLocalPwaServiceWorkers,
+} from '../src/services/webPush';
 import { spacing } from '../src/theme/tokens';
 
 // Limpieza de claves heredadas y configuración de notificaciones al iniciar
@@ -209,9 +213,14 @@ export default function RootLayout() {
   });
 
   useEffect(() => {
-    if (Platform.OS === 'web') {
-      void registerPwaServiceWorker();
+    if (Platform.OS !== 'web') {
+      return;
     }
+    if (isLocalDevelopmentHost()) {
+      void unregisterLocalPwaServiceWorkers();
+      return;
+    }
+    void registerPwaServiceWorker();
   }, []);
 
   useEffect(() => {
@@ -270,6 +279,8 @@ export default function RootLayout() {
 const styles = StyleSheet.create({
   root: {
     flex: 1,
+    overflow: 'hidden',
+    ...(Platform.OS === 'web' ? ({ width: '100%', maxWidth: '100%' } as const) : null),
   },
   loadingOverlay: {
     alignItems: 'center',

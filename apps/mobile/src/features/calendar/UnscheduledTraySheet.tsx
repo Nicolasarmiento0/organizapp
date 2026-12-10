@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import {
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   View,
+  type ViewStyle,
 } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
@@ -30,7 +32,7 @@ export interface UnscheduledTraySheetProps {
   tasks: TaskRecord[];
   blocksOnDate: WorkBlockRecord[];
   nowMinutes: number;
-  bottomOffset: number;
+  bottomOffset: number | string;
   onClose: () => void;
   onQuickScheduleTask: (task: TaskRecord, startMinutes: number) => void;
   onDragStart: (task: TaskRecord, absX: number, absY: number) => void;
@@ -200,7 +202,12 @@ export const UnscheduledTraySheet: React.FC<UnscheduledTraySheetProps> = ({
       pointerEvents={visible ? 'box-none' : 'none'}
       style={[
         styles.wrapper,
-        { bottom: bottomOffset },
+        Platform.OS === 'web' && typeof bottomOffset === 'string'
+          ? ({
+              position: 'fixed',
+              bottom: bottomOffset,
+            } as unknown as ViewStyle)
+          : { bottom: bottomOffset as number },
         animatedStyle,
       ]}
     >

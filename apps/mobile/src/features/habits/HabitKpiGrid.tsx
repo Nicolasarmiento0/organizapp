@@ -31,7 +31,11 @@ export const HabitKpiGrid: React.FC<HabitKpiGridProps> = ({
           <View style={[styles.iconPill, { backgroundColor: theme.pillBg }]}>
             <TrendingUp size={15} color={theme.accentPrimaryLink} strokeWidth={2} />
           </View>
-          <Text style={[styles.kpiLabel, { color: theme.textSecondary }]}>
+          <Text
+            style={[styles.kpiLabel, { color: theme.textSecondary }]}
+            numberOfLines={1}
+            ellipsizeMode="tail"
+          >
             Consistencia 30D
           </Text>
         </View>
@@ -56,7 +60,11 @@ export const HabitKpiGrid: React.FC<HabitKpiGridProps> = ({
           <View style={[styles.iconPill, { backgroundColor: theme.pillBg }]}>
             <CheckCircle2 size={15} color={theme.accentPrimaryLink} strokeWidth={2} />
           </View>
-          <Text style={[styles.kpiLabel, { color: theme.textSecondary }]}>
+          <Text
+            style={[styles.kpiLabel, { color: theme.textSecondary }]}
+            numberOfLines={1}
+            ellipsizeMode="tail"
+          >
             Días Perfectos
           </Text>
         </View>
@@ -74,7 +82,11 @@ export const HabitKpiGrid: React.FC<HabitKpiGridProps> = ({
           <View style={[styles.iconPill, { backgroundColor: theme.pillBg }]}>
             <Flame size={15} color={theme.accentPrimaryLink} strokeWidth={2} />
           </View>
-          <Text style={[styles.kpiLabel, { color: theme.textSecondary }]}>
+          <Text
+            style={[styles.kpiLabel, { color: theme.textSecondary }]}
+            numberOfLines={1}
+            ellipsizeMode="tail"
+          >
             Mejor Racha
           </Text>
         </View>
@@ -84,6 +96,7 @@ export const HabitKpiGrid: React.FC<HabitKpiGridProps> = ({
         <Text
           style={[styles.kpiDelta, { color: theme.textSecondary }]}
           numberOfLines={1}
+          ellipsizeMode="tail"
         >
           {analytics.bestStreakHabitTitle}
         </Text>
@@ -95,7 +108,11 @@ export const HabitKpiGrid: React.FC<HabitKpiGridProps> = ({
           <View style={[styles.iconPill, { backgroundColor: theme.pillBg }]}>
             <Trophy size={15} color={theme.accentPrimaryLink} strokeWidth={2} />
           </View>
-          <Text style={[styles.kpiLabel, { color: theme.textSecondary }]}>
+          <Text
+            style={[styles.kpiLabel, { color: theme.textSecondary }]}
+            numberOfLines={1}
+            ellipsizeMode="tail"
+          >
             Insignias & Escudos
           </Text>
         </View>
@@ -130,7 +147,9 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   kpiCard: {
-    width: '48.8%',
+    width: '48%',
+    flexGrow: 1,
+    minWidth: 132,
     borderRadius: 20,
   },
   kpiContent: {
@@ -141,6 +160,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 7,
+    minWidth: 0,
   },
   iconPill: {
     width: 28,
@@ -148,11 +168,13 @@ const styles = StyleSheet.create({
     borderRadius: 9,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   kpiLabel: {
     fontSize: 12,
     fontWeight: '600',
     flex: 1,
+    minWidth: 0,
   },
   kpiValue: {
     fontSize: 24,
@@ -161,6 +183,7 @@ const styles = StyleSheet.create({
   },
   dualValueRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 6,
@@ -172,6 +195,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: radii.pill,
+    flexShrink: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   ptsChipText: {
     fontSize: 11,

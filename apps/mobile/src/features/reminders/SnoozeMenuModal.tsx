@@ -24,6 +24,7 @@ import {
   getSnoozeOptionPreview,
   type SnoozePreset,
 } from './reminderUtils';
+import { webModalBackdropSafeStyle } from '../../utils/webSafeArea';
 
 export interface SnoozeMenuModalProps {
   visible: boolean;
@@ -65,6 +66,7 @@ export const SnoozeMenuModal: React.FC<SnoozeMenuModalProps> = ({
               ? 'rgba(5, 7, 10, 0.72)'
               : 'rgba(15, 17, 21, 0.28)',
           },
+          webModalBackdropSafeStyle,
         ]}
       >
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
@@ -206,6 +208,8 @@ export const SnoozeMenuModal: React.FC<SnoozeMenuModalProps> = ({
               />
               <Text
                 style={[styles.customEditorText, { color: theme.textSecondary }]}
+                numberOfLines={1}
+                ellipsizeMode="tail"
               >
                 Personalizar fecha y hora...
               </Text>
@@ -243,6 +247,7 @@ const styles = StyleSheet.create({
   },
   headerLeft: {
     flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
@@ -255,9 +260,11 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   headerTextWrap: {
     flex: 1,
+    minWidth: 0,
   },
   sheetTitle: {
     fontSize: 16,
@@ -274,6 +281,7 @@ const styles = StyleSheet.create({
     borderRadius: radii.pill,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   optionsList: {
     gap: spacing.sm,
@@ -293,9 +301,11 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   optionTitle: {
     flex: 1,
+    minWidth: 0,
     fontSize: 14,
     ...typography.bodySemiBold,
   },
@@ -304,6 +314,9 @@ const styles = StyleSheet.create({
     borderRadius: radii.pill,
     paddingHorizontal: 9,
     paddingVertical: 4,
+    flexShrink: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   previewText: {
     fontSize: 11,
@@ -316,12 +329,18 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 6,
     paddingVertical: 11,
+    paddingHorizontal: 12,
     borderRadius: radii.md,
     borderWidth: 1,
     marginTop: 2,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   customEditorText: {
     fontSize: 13,
+    flexShrink: 1,
+    minWidth: 0,
     ...typography.label,
   },
 });

@@ -48,6 +48,7 @@ import {
   DEFAULT_HABIT_SHORTCUT_NAME,
   DEFAULT_NOTE_SHORTCUT_NAME,
 } from './scriptableTemplates';
+import { webModalBackdropSafeStyle } from '../../utils/webSafeArea';
 
 export interface IphoneWidgetsModalProps {
   visible: boolean;
@@ -225,6 +226,7 @@ export const IphoneWidgetsModal: React.FC<IphoneWidgetsModalProps> = ({
       onRequestClose={onClose}
     >
       <KeyboardAvoidingView
+        enabled={Platform.OS !== 'web'}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={[
           styles.backdrop,
@@ -235,6 +237,7 @@ export const IphoneWidgetsModal: React.FC<IphoneWidgetsModalProps> = ({
               ? 'rgba(5, 7, 10, 0.78)'
               : 'rgba(15, 17, 21, 0.34)',
           },
+          webModalBackdropSafeStyle,
         ]}
       >
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
@@ -380,6 +383,8 @@ export const IphoneWidgetsModal: React.FC<IphoneWidgetsModalProps> = ({
                           styles.primaryBtnText,
                           { color: theme.accentPrimaryText },
                         ]}
+                        numberOfLines={1}
+                        ellipsizeMode="tail"
                       >
                         Generar
                       </Text>
@@ -426,6 +431,8 @@ export const IphoneWidgetsModal: React.FC<IphoneWidgetsModalProps> = ({
                           styles.smallCopyText,
                           { color: theme.accentPrimaryLink },
                         ]}
+                        numberOfLines={1}
+                        ellipsizeMode="tail"
                       >
                         Copiar
                       </Text>
@@ -551,7 +558,11 @@ export const IphoneWidgetsModal: React.FC<IphoneWidgetsModalProps> = ({
                   ]}
                 >
                   <Copy size={13} color={theme.textPrimary} strokeWidth={2} />
-                  <Text style={[styles.copyActionText, { color: theme.textPrimary }]}>
+                  <Text
+                    style={[styles.copyActionText, { color: theme.textPrimary }]}
+                    numberOfLines={1}
+                    ellipsizeMode="tail"
+                  >
                     Copiar script Calendario Mensual
                   </Text>
                 </Pressable>
@@ -590,7 +601,11 @@ export const IphoneWidgetsModal: React.FC<IphoneWidgetsModalProps> = ({
                   ]}
                 >
                   <Copy size={13} color={theme.textPrimary} strokeWidth={2} />
-                  <Text style={[styles.copyActionText, { color: theme.textPrimary }]}>
+                  <Text
+                    style={[styles.copyActionText, { color: theme.textPrimary }]}
+                    numberOfLines={1}
+                    ellipsizeMode="tail"
+                  >
                     Copiar script Hábitos Hoy
                   </Text>
                 </Pressable>
@@ -642,7 +657,11 @@ export const IphoneWidgetsModal: React.FC<IphoneWidgetsModalProps> = ({
                   style={[styles.smallCopyBtn, { backgroundColor: theme.card }]}
                 >
                   <Copy size={12} color={theme.textPrimary} strokeWidth={2} />
-                  <Text style={[styles.smallCopyText, { color: theme.textPrimary }]}>
+                  <Text
+                    style={[styles.smallCopyText, { color: theme.textPrimary }]}
+                    numberOfLines={1}
+                    ellipsizeMode="tail"
+                  >
                     Copiar
                   </Text>
                 </Pressable>
@@ -688,6 +707,7 @@ export const IphoneWidgetsModal: React.FC<IphoneWidgetsModalProps> = ({
                   <Text
                     style={[styles.copyActionText, { color: theme.textPrimary }]}
                     numberOfLines={1}
+                    ellipsizeMode="tail"
                   >
                     Copiar URL POST /api/widgets/notes
                   </Text>
@@ -733,7 +753,11 @@ export const IphoneWidgetsModal: React.FC<IphoneWidgetsModalProps> = ({
                     ]}
                   >
                     <Copy size={12} color={theme.textPrimary} strokeWidth={2} />
-                    <Text style={[styles.copyActionText, { color: theme.textPrimary }]}>
+                    <Text
+                      style={[styles.copyActionText, { color: theme.textPrimary }]}
+                      numberOfLines={1}
+                      ellipsizeMode="tail"
+                    >
                       Copiar GET hoy
                     </Text>
                   </Pressable>
@@ -754,7 +778,11 @@ export const IphoneWidgetsModal: React.FC<IphoneWidgetsModalProps> = ({
                     ]}
                   >
                     <Copy size={12} color={theme.textPrimary} strokeWidth={2} />
-                    <Text style={[styles.copyActionText, { color: theme.textPrimary }]}>
+                    <Text
+                      style={[styles.copyActionText, { color: theme.textPrimary }]}
+                      numberOfLines={1}
+                      ellipsizeMode="tail"
+                    >
                       Copiar POST marcar
                     </Text>
                   </Pressable>
@@ -791,7 +819,9 @@ const styles = StyleSheet.create({
     minHeight: 0,
     ...(Platform.OS === 'web'
       ? ({
+          overflowX: 'hidden',
           overflowY: 'auto',
+          maxWidth: '100%',
           WebkitOverflowScrolling: 'touch',
           touchAction: 'pan-y',
           overscrollBehaviorY: 'contain',
@@ -818,6 +848,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   headerTextCol: {
     flex: 1,
@@ -836,6 +867,7 @@ const styles = StyleSheet.create({
     borderRadius: radii.pill,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   feedbackBanner: {
     flexDirection: 'row',
@@ -877,11 +909,12 @@ const styles = StyleSheet.create({
   },
   tokenInput: {
     flex: 1,
+    minWidth: 0,
     height: 38,
     borderWidth: 1,
     borderRadius: radii.md,
     paddingHorizontal: 11,
-    fontSize: 13,
+    fontSize: Platform.OS === 'web' ? 16 : 13,
   },
   primaryBtn: {
     flexDirection: 'row',
@@ -891,10 +924,16 @@ const styles = StyleSheet.create({
     height: 38,
     paddingHorizontal: 14,
     borderRadius: radii.md,
+    flexShrink: 0,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   primaryBtnText: {
     fontSize: 12.5,
     fontWeight: '700',
+    flexShrink: 1,
+    minWidth: 0,
   },
   freshTokenBox: {
     borderWidth: 1,
@@ -910,6 +949,7 @@ const styles = StyleSheet.create({
   },
   freshTokenTitle: {
     flex: 1,
+    minWidth: 0,
     fontSize: 11.5,
     fontWeight: '700',
   },
@@ -947,6 +987,7 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   emptyHint: {
     fontSize: 11.5,
@@ -964,6 +1005,7 @@ const styles = StyleSheet.create({
   },
   widgetItemTextCol: {
     flex: 1,
+    minWidth: 0,
     gap: 2,
   },
   widgetItemTitle: {
@@ -983,10 +1025,15 @@ const styles = StyleSheet.create({
     borderRadius: radii.md,
     paddingHorizontal: 11,
     paddingVertical: 8,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   copyActionText: {
     fontSize: 12,
     fontWeight: '600',
+    flexShrink: 1,
+    minWidth: 0,
   },
   dualCopyRow: {
     flexDirection: 'row',
@@ -994,6 +1041,7 @@ const styles = StyleSheet.create({
   },
   flexBtn: {
     flex: 1,
+    minWidth: 0,
   },
   endpointRow: {
     flexDirection: 'row',
@@ -1020,10 +1068,16 @@ const styles = StyleSheet.create({
     paddingHorizontal: 9,
     paddingVertical: 5,
     borderRadius: radii.pill,
+    flexShrink: 0,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   smallCopyText: {
     fontSize: 11,
     fontWeight: '700',
+    flexShrink: 1,
+    minWidth: 0,
   },
 });
 

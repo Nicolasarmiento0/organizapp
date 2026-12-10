@@ -7,7 +7,6 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import type { HabitRecord, HabitTimeOfDay } from '@organiza/shared/schema';
 import { Flame, Plus, Shield } from '../../src/components/icons';
 import { radii, spacing, typography } from '../../src/theme/tokens';
@@ -31,6 +30,13 @@ import {
 import { MicroSparksBurst } from '../../src/features/habits/animations/MicroSparksBurst';
 import { StreakOdometer } from '../../src/features/habits/animations/StreakOdometer';
 import { authClient, resolveActiveUserId } from '../../src/services/authClient';
+import {
+  PlatformSafeAreaView,
+  WEB_TAB_SAFE_EDGES,
+  webMobileDockScrollPaddingStyle,
+  webScreenSafeAreaStyle,
+  webVerticalScrollStyle,
+} from '../../src/utils/webSafeArea';
 
 type RoutineFilter = 'all' | Exclude<HabitTimeOfDay, 'any'>;
 
@@ -308,7 +314,11 @@ export default function HabitsScreen() {
           ]}
         >
           <Plus size={17} color={theme.textSecondary} strokeWidth={2} />
-          <Text style={[styles.dashedAddText, { color: theme.textSecondary }]}>
+          <Text
+            style={[styles.dashedAddText, { color: theme.textSecondary }]}
+            numberOfLines={1}
+            ellipsizeMode="tail"
+          >
             Añadir Nuevo Hábito
           </Text>
         </Pressable>
@@ -334,14 +344,20 @@ export default function HabitsScreen() {
   );
 
   return (
-    <SafeAreaView
-      style={[styles.safeArea, { backgroundColor: theme.canvas }]}
-      edges={['top']}
+    <PlatformSafeAreaView
+      style={[
+        styles.safeArea,
+        { backgroundColor: theme.canvas },
+        webScreenSafeAreaStyle,
+      ]}
+      edges={WEB_TAB_SAFE_EDGES}
     >
       <ScrollView
+        style={webVerticalScrollStyle}
         contentContainerStyle={[
           styles.scrollContent,
           { paddingBottom: isDesktop ? 48 : 118 },
+          !isDesktop && webMobileDockScrollPaddingStyle,
         ]}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
@@ -355,11 +371,19 @@ export default function HabitsScreen() {
               containerSize={40}
               size={20}
             />
-            <View>
-              <Text style={[styles.overline, { color: theme.accentPrimaryLink }]}>
+            <View style={styles.headerTitleCol}>
+              <Text
+                style={[styles.overline, { color: theme.accentPrimaryLink }]}
+                numberOfLines={1}
+                ellipsizeMode="tail"
+              >
                 CONSOLA · RACHAS INTELIGENTES
               </Text>
-              <Text style={[styles.screenTitle, { color: theme.textPrimary }]}>
+              <Text
+                style={[styles.screenTitle, { color: theme.textPrimary }]}
+                numberOfLines={1}
+                ellipsizeMode="tail"
+              >
                 Tracker de Hábitos
               </Text>
             </View>
@@ -376,7 +400,11 @@ export default function HabitsScreen() {
               ]}
             >
               <Shield size={13} color={theme.accentPrimaryLink} strokeWidth={2.1} />
-              <Text style={[styles.shieldPillText, { color: theme.textPrimary }]}>
+              <Text
+                style={[styles.shieldPillText, { color: theme.textPrimary }]}
+                numberOfLines={1}
+                ellipsizeMode="tail"
+              >
                 {shieldStats.available}/{shieldStats.max} escudos
               </Text>
             </View>
@@ -390,7 +418,11 @@ export default function HabitsScreen() {
               ]}
             >
               <Plus size={16} color={theme.accentPrimaryText} strokeWidth={2.3} />
-              <Text style={[styles.newHabitBtnText, { color: theme.accentPrimaryText }]}>
+              <Text
+                style={[styles.newHabitBtnText, { color: theme.accentPrimaryText }]}
+                numberOfLines={1}
+                ellipsizeMode="tail"
+              >
                 Nuevo Hábito
               </Text>
             </Pressable>
@@ -426,13 +458,14 @@ export default function HabitsScreen() {
         onClose={() => setDayPickerHabitId(null)}
         onToggleDate={toggleBinaryHabit}
       />
-    </SafeAreaView>
+    </PlatformSafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
+    overflow: 'hidden',
   },
   scrollContent: {
     width: '100%',
@@ -453,11 +486,19 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
+    flexShrink: 1,
+    minWidth: 0,
+  },
+  headerTitleCol: {
+    flexShrink: 1,
+    minWidth: 0,
   },
   headerRight: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: spacing.sm,
+    maxWidth: '100%',
   },
   overline: {
     fontSize: 10,
@@ -475,10 +516,15 @@ const styles = StyleSheet.create({
     borderRadius: radii.pill,
     paddingHorizontal: 11,
     height: 36,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   shieldPillText: {
     fontSize: 12,
     fontWeight: '600',
+    flexShrink: 1,
+    minWidth: 0,
   },
   newHabitBtn: {
     flexDirection: 'row',
@@ -487,10 +533,15 @@ const styles = StyleSheet.create({
     borderRadius: radii.pill,
     paddingHorizontal: 14,
     height: 36,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   newHabitBtnText: {
     fontSize: 12,
     fontWeight: '700',
+    flexShrink: 1,
+    minWidth: 0,
   },
   desktopSplit: {
     flexDirection: 'row',
@@ -502,9 +553,11 @@ const styles = StyleSheet.create({
   },
   consoleColumn: {
     gap: spacing.md,
+    minWidth: 0,
   },
   checklistColumn: {
     gap: spacing.md,
+    minWidth: 0,
   },
   checklistPanel: {
     borderRadius: 24,
@@ -520,6 +573,7 @@ const styles = StyleSheet.create({
   },
   checklistTitleCol: {
     flex: 1,
+    minWidth: 0,
     gap: 2,
   },
   checklistTitleRow: {
@@ -546,6 +600,7 @@ const styles = StyleSheet.create({
     borderRadius: radii.pill,
     padding: 3,
     gap: 2,
+    flexShrink: 0,
   },
   dateSwitchBtn: {
     paddingHorizontal: 12,
@@ -599,13 +654,19 @@ const styles = StyleSheet.create({
     borderStyle: 'dashed',
     borderRadius: radii.md,
     height: 46,
+    paddingHorizontal: 14,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   dashedAddText: {
     fontSize: 13,
     fontWeight: '600',
+    flexShrink: 1,
+    minWidth: 0,
   },
 });

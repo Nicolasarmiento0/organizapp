@@ -153,9 +153,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 2,
+    flexShrink: 0,
   },
   textWrap: {
     flex: 1,
+    minWidth: 0,
     gap: 5,
   },
   title: {
@@ -180,6 +182,9 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
     borderRadius: radii.pill,
     borderWidth: 1,
+    maxWidth: '100%',
+    minWidth: 0,
+    overflow: 'hidden',
   },
   inlineChipText: {
     fontSize: 11,
@@ -195,6 +200,7 @@ const styles = StyleSheet.create({
     borderRadius: radii.pill,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
 });
 

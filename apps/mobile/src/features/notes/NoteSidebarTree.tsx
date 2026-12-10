@@ -225,7 +225,11 @@ export const NoteSidebarTree: React.FC<NoteSidebarTreeProps> = ({
         ]}
       >
         <Search size={14} color={theme.textMuted} strokeWidth={1.9} />
-        <Text style={[styles.searchTriggerText, { color: theme.textMuted }]}>
+        <Text
+          style={[styles.searchTriggerText, { color: theme.textMuted }]}
+          numberOfLines={1}
+          ellipsizeMode="tail"
+        >
           Buscar notas...
         </Text>
         {Platform.OS === 'web' ? (
@@ -350,7 +354,13 @@ export const NoteSidebarTree: React.FC<NoteSidebarTreeProps> = ({
           ]}
         >
           <Plus size={15} color="#FFFFFF" strokeWidth={2.2} />
-          <Text style={styles.newRootText}>Nueva página</Text>
+          <Text
+            style={styles.newRootText}
+            numberOfLines={1}
+            ellipsizeMode="tail"
+          >
+            Nueva página
+          </Text>
         </Pressable>
 
         {deletedCount > 0 ? (
@@ -392,9 +402,13 @@ const styles = StyleSheet.create({
     paddingVertical: 9,
     borderRadius: radii.md,
     borderWidth: 1,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   searchTriggerText: {
     flex: 1,
+    minWidth: 0,
     fontSize: 13,
     fontWeight: '500',
   },
@@ -403,6 +417,7 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
     borderRadius: 6,
     borderWidth: 1,
+    flexShrink: 0,
   },
   kbdText: {
     fontSize: 10,
@@ -455,6 +470,7 @@ const styles = StyleSheet.create({
   },
   pinnedTitle: {
     flex: 1,
+    minWidth: 0,
     fontSize: 12,
     fontWeight: '500',
   },
@@ -478,6 +494,7 @@ const styles = StyleSheet.create({
     height: 18,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   leafDot: {
     width: 4,
@@ -488,9 +505,11 @@ const styles = StyleSheet.create({
     width: 18,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   nodeTitle: {
     flex: 1,
+    minWidth: 0,
     fontSize: 13,
   },
   childCount: {
@@ -498,6 +517,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
     paddingHorizontal: 4,
+    flexShrink: 0,
   },
   addSubBtn: {
     width: 22,
@@ -505,6 +525,7 @@ const styles = StyleSheet.create({
     borderRadius: 6,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   footerRow: {
     flexDirection: 'row',
@@ -520,12 +541,18 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 6,
     paddingVertical: 9,
+    paddingHorizontal: 10,
     borderRadius: radii.md,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   newRootText: {
     color: '#FFFFFF',
     fontSize: 12,
     fontWeight: '700',
+    flexShrink: 1,
+    minWidth: 0,
   },
   trashBtn: {
     flexDirection: 'row',
@@ -535,6 +562,10 @@ const styles = StyleSheet.create({
     paddingVertical: 9,
     borderRadius: radii.md,
     borderWidth: 1,
+    flexShrink: 0,
+    minWidth: 0,
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
   trashCount: {
     fontSize: 11,
