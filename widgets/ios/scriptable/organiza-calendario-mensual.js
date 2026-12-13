@@ -9,6 +9,20 @@ const DEFAULT_TZ = "America/Santiago";
 const CACHE_FILE = "organiza_calendar_month_cache_v1.json";
 
 const WEEKDAYS = ["L", "M", "X", "J", "V", "S", "D"];
+const MONTH_NAMES_ES = [
+  "Enero",
+  "Febrero",
+  "Marzo",
+  "Abril",
+  "Mayo",
+  "Junio",
+  "Julio",
+  "Agosto",
+  "Septiembre",
+  "Octubre",
+  "Noviembre",
+  "Diciembre",
+];
 
 // Paleta Titanium Dark / Light + Rojo Coral (#FA6B6B)
 const C_BG = Color.dynamic(new Color("#F5F5F7"), new Color("#0E1015"));
@@ -27,6 +41,135 @@ function resolveTimezone() {
     if (tz && tz.includes("/")) return tz;
   } catch (_) {}
   return DEFAULT_TZ;
+}
+
+function getLocalDateKey(date) {
+  const d = date || new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return y + "-" + m + "-" + day;
+}
+
+function computeNextRefreshDate(now, fromCache) {
+  const current = now || new Date();
+  const intervalMs = (fromCache ? 10 : 30) * 60 * 1000;
+  const rollingNext = new Date(current.getTime() + intervalMs);
+  // Priorizar recarga justo después de medianoche local (00:00:15)
+  const nextMidnight = new Date(
+    current.getFullYear(),
+    current.getMonth(),
+    current.getDate() + 1,
+    0,
+    0,
+    15,
+    0
+  );
+  return rollingNext.getTime() < nextMidnight.getTime()
+    ? rollingNext
+    : nextMidnight;
+}
+
+function buildLocalMonthGrid42(year, month1Based, todayKey, byDateKey) {
+  const monthIndex = month1Based - 1;
+  const firstDay = new Date(Date.UTC(year, monthIndex, 1));
+  const startOffset = (firstDay.getUTCDay() + 6) % 7; // Lunes = 0 .. Domingo = 6
+  const cells = [];
+
+  for (let i = 0; i < 42; i++) {
+    const dt = new Date(Date.UTC(year, monthIndex, 1 - startOffset + i));
+    const y = dt.getUTCFullYear();
+    const m = dt.getUTCMonth();
+    const day = dt.getUTCDate();
+    const dateKey =
+      y +
+      "-" +
+      String(m + 1).padStart(2, "0") +
+      "-" +
+      String(day).padStart(2, "0");
+    const prev = byDateKey && byDateKey[dateKey] ? byDateKey[dateKey] : null;
+    cells.push({
+      dateKey: dateKey,
+      dayNumber: day,
+      inCurrentMonth: m === monthIndex && y === year,
+      isToday: dateKey === todayKey,
+      shift: prev ? prev.shift || null : null,
+      holiday: prev ? prev.holiday || null : null,
+      counts:
+        prev && prev.counts
+          ? prev.counts
+          : { events: 0, reminders: 0, university: 0, hasDeadline: false, total: 0 },
+      dotColors: prev && Array.isArray(prev.dotColors) ? prev.dotColors : [],
+      items: prev && Array.isArray(prev.items) ? prev.items : [],
+    });
+  }
+
+  return cells;
+}
+
+function reconcileMonthDataForToday(rawData, now) {
+  if (!rawData || !Array.isArray(rawData.days)) return rawData;
+
+  const current = now || new Date();
+  const localTodayKey = getLocalDateKey(current);
+  const localYear = current.getFullYear();
+  const localMonth = current.getMonth() + 1;
+
+  const byDateKey = {};
+  for (let i = 0; i < rawData.days.length; i++) {
+    const cell = rawData.days[i];
+    if (cell && cell.dateKey) {
+      byDateKey[cell.dateKey] = cell;
+    }
+  }
+
+  const sameMonth =
+    Number(rawData.year) === localYear &&
+    Number(rawData.month) === localMonth &&
+    rawData.days.length === 42;
+
+  const days = sameMonth
+    ? rawData.days.map(function (cell) {
+        return Object.assign({}, cell, {
+          isToday: cell.dateKey === localTodayKey,
+        });
+      })
+    : buildLocalMonthGrid42(localYear, localMonth, localTodayKey, byDateKey);
+
+  let todayCell = null;
+  for (let i = 0; i < days.length; i++) {
+    if (days[i].dateKey === localTodayKey) {
+      todayCell = days[i];
+      break;
+    }
+  }
+
+  const keepServerAgenda =
+    sameMonth &&
+    rawData.todayKey === localTodayKey &&
+    rawData.todayAgenda &&
+    typeof rawData.todayAgenda === "object";
+
+  const todayAgenda = keepServerAgenda
+    ? rawData.todayAgenda
+    : {
+        dateKey: localTodayKey,
+        shift: todayCell ? todayCell.shift || null : null,
+        holiday: todayCell ? todayCell.holiday || null : null,
+        items: todayCell && Array.isArray(todayCell.items) ? todayCell.items : [],
+      };
+
+  return Object.assign({}, rawData, {
+    year: localYear,
+    month: localMonth,
+    monthLabel: sameMonth
+      ? rawData.monthLabel || MONTH_NAMES_ES[localMonth - 1] + " " + localYear
+      : MONTH_NAMES_ES[localMonth - 1] + " " + localYear,
+    todayKey: localTodayKey,
+    summary: sameMonth ? rawData.summary || {} : {},
+    todayAgenda: todayAgenda,
+    days: days,
+  });
 }
 
 function getCachePath() {
@@ -52,36 +195,212 @@ function writeCache(data) {
   } catch (_) {}
 }
 
-async function loadMonthData() {
+async function loadMonthData(now) {
+  const current = now || new Date();
   const tz = resolveTimezone();
-  const url = API_BASE_URL + "/api/widgets/calendar-month?tz=" + encodeURIComponent(tz);
+  const localTodayKey = getLocalDateKey(current);
+  const url =
+    API_BASE_URL +
+    "/api/widgets/calendar-month?tz=" +
+    encodeURIComponent(tz) +
+    "&today=" +
+    encodeURIComponent(localTodayKey) +
+    "&year=" +
+    current.getFullYear() +
+    "&month=" +
+    (current.getMonth() + 1) +
+    "&_ts=" +
+    current.getTime();
+
   try {
     const req = new Request(url);
     req.method = "GET";
-    req.timeoutInterval = 10;
+    req.timeoutInterval = 12;
     req.headers = {
       Authorization: "Bearer " + WIDGET_TOKEN,
       Accept: "application/json",
+      "Cache-Control": "no-cache, no-store, must-revalidate",
+      Pragma: "no-cache",
     };
     const json = await req.loadJSON();
     if (json && json.ok && Array.isArray(json.days)) {
-      writeCache(json);
-      return { data: json, fromCache: false, error: null };
+      const reconciled = reconcileMonthDataForToday(json, current);
+      writeCache(reconciled);
+      return { data: reconciled, fromCache: false, error: null };
     }
-    const cached = readCache();
+    const cached = reconcileMonthDataForToday(readCache(), current);
     return {
       data: cached,
       fromCache: Boolean(cached),
       error: (json && json.error) || "Respuesta inválida del servidor",
     };
   } catch (err) {
-    const cached = readCache();
+    const cached = reconcileMonthDataForToday(readCache(), current);
     return {
       data: cached,
       fromCache: Boolean(cached),
       error: cached ? null : String(err && err.message ? err.message : err),
     };
   }
+}
+
+function getScreenPortraitWidth() {
+  try {
+    const s = Device.screenSize();
+    if (s && s.width > 0 && s.height > 0) {
+      return Math.min(s.width, s.height);
+    }
+  } catch (_) {}
+  return 390;
+}
+
+function getLayoutMetrics() {
+  const w = getScreenPortraitWidth();
+  if (w <= 375) {
+    return {
+      large: {
+        padTop: 10,
+        padH: 10,
+        padBottom: 8,
+        cellW: 37,
+        cellH: 26,
+        colGap: 2,
+        rowGap: 2,
+        numFont: 10,
+        shFont: 7,
+        weekFont: 9,
+        weekH: 12,
+        titleFont: 14,
+        maxAgenda: 3,
+      },
+      medium: {
+        padV: 8,
+        padH: 8,
+        cellW: 22,
+        cellH: 16,
+        colGap: 1.5,
+        rowGap: 1,
+        numFont: 8.5,
+        shFont: 5.5,
+        weekFont: 7.5,
+        weekH: 9,
+        titleFont: 10.5,
+        mainGap: 6,
+        leftW: 164,
+        leftH: 124,
+        maxAgenda: 3,
+      },
+      small: {
+        padV: 7,
+        padH: 7,
+        cellW: 17,
+        cellH: 16,
+        colGap: 1,
+        rowGap: 1,
+        numFont: 8,
+        shFont: 5.5,
+        weekFont: 7,
+        weekH: 9,
+        titleFont: 10,
+      },
+    };
+  }
+  if (w > 410) {
+    return {
+      large: {
+        padTop: 12,
+        padH: 13,
+        padBottom: 10,
+        cellW: 45,
+        cellH: 32,
+        colGap: 3,
+        rowGap: 2.5,
+        numFont: 11,
+        shFont: 7.5,
+        weekFont: 9.5,
+        weekH: 13,
+        titleFont: 15.5,
+        maxAgenda: 3,
+      },
+      medium: {
+        padV: 10,
+        padH: 10,
+        cellW: 27,
+        cellH: 19,
+        colGap: 2,
+        rowGap: 1,
+        numFont: 9.5,
+        shFont: 6.5,
+        weekFont: 8,
+        weekH: 10,
+        titleFont: 11.5,
+        mainGap: 9,
+        leftW: 202,
+        leftH: 148,
+        maxAgenda: 4,
+      },
+      small: {
+        padV: 9,
+        padH: 9,
+        cellW: 20,
+        cellH: 19,
+        colGap: 1.5,
+        rowGap: 1.5,
+        numFont: 9,
+        shFont: 6.5,
+        weekFont: 7.5,
+        weekH: 10,
+        titleFont: 11,
+      },
+    };
+  }
+  return {
+    large: {
+      padTop: 12,
+      padH: w >= 392 ? 14 : 10,
+      padBottom: 10,
+      cellW: 42,
+      cellH: 30,
+      colGap: 2.5,
+      rowGap: 2,
+      numFont: 10.5,
+      shFont: 7.5,
+      weekFont: 9.5,
+      weekH: 13,
+      titleFont: 15,
+      maxAgenda: 3,
+    },
+    medium: {
+      padV: 9,
+      padH: 10,
+      cellW: 25,
+      cellH: 17.5,
+      colGap: 2,
+      rowGap: 1,
+      numFont: 9,
+      shFont: 6,
+      weekFont: 8,
+      weekH: 10,
+      titleFont: 11,
+      mainGap: 8,
+      leftW: 188,
+      leftH: 136,
+      maxAgenda: 4,
+    },
+    small: {
+      padV: 8,
+      padH: 8,
+      cellW: 19,
+      cellH: 18,
+      colGap: 1.5,
+      rowGap: 1,
+      numFont: 8.5,
+      shFont: 6,
+      weekFont: 7.5,
+      weekH: 10,
+      titleFont: 10.5,
+    },
+  };
 }
 
 function safeHexColor(hex, alpha) {
@@ -96,10 +415,11 @@ function safeHexColor(hex, alpha) {
   return typeof alpha === "number" ? new Color("#FA6B6B", alpha) : C_CORAL;
 }
 
-function buildErrorWidget(message) {
+function buildErrorWidget(message, now) {
   const w = new ListWidget();
   w.backgroundColor = C_BG;
   w.setPadding(16, 16, 16, 16);
+  w.refreshAfterDate = computeNextRefreshDate(now, true);
   const title = w.addText("OrganizApp · Calendario");
   title.font = Font.boldSystemFont(14);
   title.textColor = C_CORAL;
@@ -114,21 +434,16 @@ function buildErrorWidget(message) {
   return w;
 }
 
-function addDotsRow(parent, dotColors, dotSize) {
-  const row = parent.addStack();
-  row.layoutHorizontally();
-  row.centerAlignContent();
-  row.spacing = 2;
-  const list = (dotColors || []).slice(0, 3);
-  if (list.length === 0) {
+function addDotsIntoRow(row, dotColors, dotSize, placeholderSize) {
+  if (!dotColors || dotColors.length === 0) {
     const empty = row.addText(" ");
-    empty.font = Font.systemFont(dotSize);
+    empty.font = Font.systemFont(placeholderSize || dotSize);
     return;
   }
-  for (const hex of list) {
+  for (let i = 0; i < dotColors.length; i++) {
     const dot = row.addText("●");
     dot.font = Font.systemFont(dotSize);
-    dot.textColor = safeHexColor(hex);
+    dot.textColor = safeHexColor(dotColors[i]);
   }
 }
 
@@ -152,16 +467,38 @@ function resolveShiftInitial(shift) {
   return m && m[0] ? m[0].toUpperCase() : "T";
 }
 
-function addDayCell(rowStack, cell, cellW, cellH, compact) {
+function addWeekdayHeader(parent, cellW, colGap, fontSize, height) {
+  const wk = parent.addStack();
+  wk.layoutHorizontally();
+  wk.spacing = colGap;
+  for (let i = 0; i < 7; i++) {
+    const col = wk.addStack();
+    col.layoutVertically();
+    col.centerAlignContent();
+    col.size = new Size(cellW, height);
+    const lbl = col.addText(WEEKDAYS[i]);
+    lbl.font = Font.boldSystemFont(fontSize);
+    lbl.textColor = i >= 5 ? C_MUTED : C_SUB;
+    lbl.lineLimit = 1;
+    lbl.minimumScaleFactor = 0.7;
+    lbl.centerAlignText();
+  }
+}
+
+function addDayCell(rowStack, cell, opts) {
+  const cellW = opts.cellW;
+  const cellH = opts.cellH;
+  const compact = Boolean(opts.compact);
+
   const box = rowStack.addStack();
   box.layoutVertically();
   box.centerAlignContent();
   box.size = new Size(cellW, cellH);
-  box.cornerRadius = compact ? 6 : 8;
+  box.cornerRadius = compact ? 5.5 : 8;
+  box.setPadding(0, 1, 0, 1);
 
   const isHoliday = Boolean(cell.holiday);
   const shiftInitial = resolveShiftInitial(cell.shift);
-  const isSmallCell = cellW < 21;
 
   if (cell.isToday) {
     box.backgroundColor = C_CORAL;
@@ -173,94 +510,109 @@ function addDayCell(rowStack, cell, cellW, cellH, compact) {
 
   if (cell.counts && cell.counts.hasDeadline && !cell.isToday) {
     box.borderColor = C_CORAL;
-    box.borderWidth = 1.25;
+    box.borderWidth = compact ? 1 : 1.25;
   }
 
-  box.addSpacer(compact ? 1 : 2);
-
-  const numRow = box.addStack();
-  numRow.layoutHorizontally();
-  numRow.centerAlignContent();
-  numRow.spacing = compact ? 1.5 : 2.5;
-  numRow.addSpacer();
-
-  const numText = numRow.addText(String(cell.dayNumber));
-  numText.font = cell.isToday
-    ? Font.boldSystemFont(compact ? (isSmallCell ? 8.5 : 9) : 11)
-    : Font.semiboldSystemFont(compact ? (isSmallCell ? 8.5 : 9) : 10.5);
-  numText.textColor = cell.isToday
+  const dayStr = String(cell.dayNumber);
+  const numColor = cell.isToday
     ? C_WHITE
     : isHoliday && cell.inCurrentMonth
       ? C_HOLIDAY
       : cell.inCurrentMonth
         ? C_TEXT
         : C_MUTED;
-  numText.lineLimit = 1;
 
-  if (shiftInitial && !isSmallCell) {
-    if (!compact) {
+  if (!compact) {
+    // Vista Grande: sin spacers laterales dentro de numRow para que 2 dígitos + turno nunca se corten
+    if (shiftInitial) {
+      const numRow = box.addStack();
+      numRow.layoutHorizontally();
+      numRow.centerAlignContent();
+      numRow.spacing = 1.5;
+
+      const numText = numRow.addText(dayStr);
+      numText.font = cell.isToday
+        ? Font.boldSystemFont(opts.numFont)
+        : Font.semiboldSystemFont(opts.numFont);
+      numText.textColor = numColor;
+      numText.lineLimit = 1;
+      numText.minimumScaleFactor = 0.72;
+      numText.centerAlignText();
+
       const shBadge = numRow.addStack();
-      shBadge.setPadding(0, 3, 0, 3);
-      shBadge.cornerRadius = 3.5;
+      shBadge.centerAlignContent();
+      shBadge.setPadding(0.5, 2, 0.5, 2);
+      shBadge.cornerRadius = 3;
       shBadge.backgroundColor = cell.isToday
         ? new Color("#FFFFFF", 0.28)
         : safeHexColor(cell.shift.color, 0.9);
       const shTxt = shBadge.addText(shiftInitial);
-      shTxt.font = Font.heavySystemFont(8);
+      shTxt.font = Font.heavySystemFont(opts.shFont);
       shTxt.textColor = C_WHITE;
       shTxt.lineLimit = 1;
+      shTxt.minimumScaleFactor = 0.75;
     } else {
-      const shTxt = numRow.addText(shiftInitial);
-      shTxt.font = Font.heavySystemFont(7.5);
+      const numText = box.addText(dayStr);
+      numText.font = cell.isToday
+        ? Font.boldSystemFont(opts.numFont)
+        : Font.semiboldSystemFont(opts.numFont);
+      numText.textColor = numColor;
+      numText.lineLimit = 1;
+      numText.minimumScaleFactor = 0.72;
+      numText.centerAlignText();
+    }
+
+    box.addSpacer(1);
+
+    const dotsRow = box.addStack();
+    dotsRow.layoutHorizontally();
+    dotsRow.centerAlignContent();
+    dotsRow.spacing = 2;
+    const colors = cell.isToday
+      ? (cell.dotColors || []).slice(0, 3).map(function () {
+          return "#FFFFFF";
+        })
+      : (cell.dotColors || []).slice(0, 3);
+    addDotsIntoRow(dotsRow, colors, 4.5, 4.5);
+  } else {
+    // Vista Mediana y Pequeña: línea 1 exclusiva para el número (ancho completo para 2 dígitos)
+    const numText = box.addText(dayStr);
+    numText.font = cell.isToday
+      ? Font.boldSystemFont(opts.numFont)
+      : Font.semiboldSystemFont(opts.numFont);
+    numText.textColor = numColor;
+    numText.lineLimit = 1;
+    numText.minimumScaleFactor = 0.65;
+    numText.centerAlignText();
+
+    // Línea 2: inicial del turno + punto o puntos de actividad (alineación vertical uniforme)
+    const subRow = box.addStack();
+    subRow.layoutHorizontally();
+    subRow.centerAlignContent();
+    subRow.spacing = 1;
+
+    if (shiftInitial) {
+      const shTxt = subRow.addText(shiftInitial);
+      shTxt.font = Font.heavySystemFont(opts.shFont);
       shTxt.textColor = cell.isToday
-        ? new Color("#FFFFFF", 0.92)
+        ? C_WHITE
         : safeHexColor(cell.shift.color);
       shTxt.lineLimit = 1;
+      shTxt.minimumScaleFactor = 0.7;
+      if (cell.dotColors && cell.dotColors.length > 0) {
+        const dot = subRow.addText("●");
+        dot.font = Font.systemFont(3.5);
+        dot.textColor = cell.isToday ? C_WHITE : safeHexColor(cell.dotColors[0]);
+      }
+    } else {
+      const colors = cell.isToday
+        ? (cell.dotColors || []).slice(0, 2).map(function () {
+            return "#FFFFFF";
+          })
+        : (cell.dotColors || []).slice(0, 2);
+      addDotsIntoRow(subRow, colors, 3.5, opts.shFont);
     }
   }
-
-  numRow.addSpacer();
-
-  if (!compact) {
-    box.addSpacer(1);
-    const dotsWrap = box.addStack();
-    dotsWrap.layoutHorizontally();
-    dotsWrap.addSpacer();
-    const colors = cell.isToday
-      ? (cell.dotColors || []).map(() => "#FFFFFF")
-      : cell.dotColors || [];
-    addDotsRow(dotsWrap, colors, 4.5);
-    dotsWrap.addSpacer();
-  } else if (isSmallCell && shiftInitial) {
-    const subWrap = box.addStack();
-    subWrap.layoutHorizontally();
-    subWrap.centerAlignContent();
-    subWrap.spacing = 1;
-    subWrap.addSpacer();
-    const shTxt = subWrap.addText(shiftInitial);
-    shTxt.font = Font.heavySystemFont(7);
-    shTxt.textColor = cell.isToday
-      ? C_WHITE
-      : safeHexColor(cell.shift.color);
-    shTxt.lineLimit = 1;
-    if (cell.dotColors && cell.dotColors.length > 0) {
-      const dot = subWrap.addText("●");
-      dot.font = Font.systemFont(3.5);
-      dot.textColor = cell.isToday ? C_WHITE : safeHexColor(cell.dotColors[0]);
-    }
-    subWrap.addSpacer();
-  } else {
-    const dotsWrap = box.addStack();
-    dotsWrap.layoutHorizontally();
-    dotsWrap.addSpacer();
-    const colors = cell.isToday
-      ? (cell.dotColors || []).slice(0, 2).map(() => "#FFFFFF")
-      : (cell.dotColors || []).slice(0, 2);
-    addDotsRow(dotsWrap, colors, 3.5);
-    dotsWrap.addSpacer();
-  }
-
-  box.addSpacer();
 }
 
 function addAgendaRow(parent, item, compact) {
@@ -291,6 +643,7 @@ function addAgendaRow(parent, item, compact) {
     : Font.mediumSystemFont(compact ? 10 : 11);
   title.textColor = C_TEXT;
   title.lineLimit = 1;
+  title.minimumScaleFactor = 0.85;
 
   row.addSpacer();
 
@@ -312,22 +665,37 @@ function addAgendaRow(parent, item, compact) {
   metaText.font = Font.boldSystemFont(compact ? 8 : 9);
   metaText.textColor = item.isDeadline ? C_WHITE : safeHexColor(item.color);
   metaText.lineLimit = 1;
+  metaText.minimumScaleFactor = 0.8;
 }
 
-function buildLargeWidget(data, fromCache) {
+function getTodayDayNumber(data, now) {
+  if (data && typeof data.todayKey === "string") {
+    const parts = data.todayKey.split("-");
+    const parsed = Number(parts[2]);
+    if (parsed >= 1 && parsed <= 31) return parsed;
+  }
+  return (now || new Date()).getDate();
+}
+
+function buildLargeWidget(data, fromCache, now) {
+  const m = getLayoutMetrics().large;
+  const gridW = m.cellW * 7 + m.colGap * 6;
+
   const w = new ListWidget();
   w.backgroundColor = C_BG;
-  w.setPadding(12, 12, 10, 12);
+  w.setPadding(m.padTop, m.padH, m.padBottom, m.padH);
   w.url = (data.appUrl || API_BASE_URL) + "/calendar";
-  w.refreshAfterDate = new Date(Date.now() + 30 * 60 * 1000);
+  w.refreshAfterDate = computeNextRefreshDate(now, fromCache);
 
   const header = w.addStack();
   header.layoutHorizontally();
   header.centerAlignContent();
 
   const title = header.addText(data.monthLabel || "Calendario");
-  title.font = Font.boldSystemFont(15);
+  title.font = Font.boldSystemFont(m.titleFont);
   title.textColor = C_TEXT;
+  title.lineLimit = 1;
+  title.minimumScaleFactor = 0.85;
 
   header.addSpacer();
 
@@ -345,54 +713,54 @@ function buildLargeWidget(data, fromCache) {
   const sumTxt = summaryPill.addText(parts.join(" · ") || "Al día");
   sumTxt.font = Font.semiboldSystemFont(9.5);
   sumTxt.textColor = C_SUB;
+  sumTxt.lineLimit = 1;
+  sumTxt.minimumScaleFactor = 0.8;
 
   w.addSpacer(6);
 
-  const cellW = 41;
-  const weekHead = w.addStack();
-  weekHead.layoutHorizontally();
-  weekHead.spacing = 3;
-  for (let i = 0; i < 7; i++) {
-    const col = weekHead.addStack();
-    col.size = new Size(cellW, 13);
-    col.addSpacer();
-    const lbl = col.addText(WEEKDAYS[i]);
-    lbl.font = Font.boldSystemFont(9.5);
-    lbl.textColor = i >= 5 ? C_MUTED : C_SUB;
-    col.addSpacer();
-  }
+  addWeekdayHeader(w, m.cellW, m.colGap, m.weekFont, m.weekH);
 
   w.addSpacer(3);
 
   const days = data.days || [];
+  const cellOpts = {
+    cellW: m.cellW,
+    cellH: m.cellH,
+    compact: false,
+    numFont: m.numFont,
+    shFont: m.shFont,
+  };
   for (let r = 0; r < 6; r++) {
     const row = w.addStack();
     row.layoutHorizontally();
-    row.spacing = 3;
+    row.spacing = m.colGap;
     for (let c = 0; c < 7; c++) {
       const cell = days[r * 7 + c];
       if (cell) {
-        addDayCell(row, cell, cellW, 30, false);
+        addDayCell(row, cell, cellOpts);
       }
     }
-    if (r < 5) w.addSpacer(2);
+    if (r < 5) w.addSpacer(m.rowGap);
   }
 
   w.addSpacer(6);
 
   const div = w.addStack();
   div.backgroundColor = C_DIVIDER;
-  div.size = new Size(305, 1);
+  div.size = new Size(gridW, 1);
 
   w.addSpacer(6);
 
   const todayAgenda = data.todayAgenda || { shift: null, holiday: null, items: [] };
+  const todayDayNum = getTodayDayNumber(data, now);
   const todayHead = w.addStack();
   todayHead.layoutHorizontally();
   todayHead.centerAlignContent();
-  const hoyLbl = todayHead.addText("HOY");
+  const hoyLbl = todayHead.addText("HOY " + todayDayNum);
   hoyLbl.font = Font.heavySystemFont(9.5);
   hoyLbl.textColor = C_CORAL;
+  hoyLbl.lineLimit = 1;
+  hoyLbl.minimumScaleFactor = 0.85;
   todayHead.addSpacer(6);
 
   if (todayAgenda.shift) {
@@ -415,6 +783,7 @@ function buildLargeWidget(data, fromCache) {
     shTxt.font = Font.boldSystemFont(9);
     shTxt.textColor = safeHexColor(todayAgenda.shift.color);
     shTxt.lineLimit = 1;
+    shTxt.minimumScaleFactor = 0.8;
   }
 
   if (todayAgenda.holiday) {
@@ -427,16 +796,19 @@ function buildLargeWidget(data, fromCache) {
     holTxt.font = Font.boldSystemFont(8.5);
     holTxt.textColor = C_HOLIDAY;
     holTxt.lineLimit = 1;
+    holTxt.minimumScaleFactor = 0.8;
   }
   todayHead.addSpacer();
 
   w.addSpacer(4);
 
-  const items = (todayAgenda.items || []).slice(0, 3);
+  const items = (todayAgenda.items || []).slice(0, m.maxAgenda);
   if (items.length === 0) {
     const empty = w.addText("Sin eventos ni recordatorios pendientes hoy");
     empty.font = Font.mediumSystemFont(10.5);
     empty.textColor = C_SUB;
+    empty.lineLimit = 1;
+    empty.minimumScaleFactor = 0.85;
   } else {
     for (let i = 0; i < items.length; i++) {
       addAgendaRow(w, items[i], false);
@@ -447,68 +819,71 @@ function buildLargeWidget(data, fromCache) {
   return w;
 }
 
-function buildMediumWidget(data, fromCache) {
+function buildMediumWidget(data, fromCache, now) {
+  const m = getLayoutMetrics().medium;
+
   const w = new ListWidget();
   w.backgroundColor = C_BG;
-  w.setPadding(10, 12, 10, 12);
+  w.setPadding(m.padV, m.padH, m.padV, m.padH);
   w.url = (data.appUrl || API_BASE_URL) + "/calendar";
-  w.refreshAfterDate = new Date(Date.now() + 30 * 60 * 1000);
+  w.refreshAfterDate = computeNextRefreshDate(now, fromCache);
 
   const main = w.addStack();
   main.layoutHorizontally();
-  main.spacing = 10;
+  main.spacing = m.mainGap;
 
   const left = main.addStack();
   left.layoutVertically();
-  left.size = new Size(176, 134);
+  left.size = new Size(m.leftW, m.leftH);
 
   const mTitle = left.addText(data.monthLabel || "Calendario");
-  mTitle.font = Font.boldSystemFont(11.5);
+  mTitle.font = Font.boldSystemFont(m.titleFont);
   mTitle.textColor = C_TEXT;
   mTitle.lineLimit = 1;
-  left.addSpacer(3);
-
-  const cellW = 23;
-  const wk = left.addStack();
-  wk.layoutHorizontally();
-  wk.spacing = 2;
-  for (let i = 0; i < 7; i++) {
-    const col = wk.addStack();
-    col.size = new Size(cellW, 10);
-    col.addSpacer();
-    const l = col.addText(WEEKDAYS[i]);
-    l.font = Font.boldSystemFont(8);
-    l.textColor = i >= 5 ? C_MUTED : C_SUB;
-    col.addSpacer();
-  }
+  mTitle.minimumScaleFactor = 0.8;
   left.addSpacer(2);
 
+  addWeekdayHeader(left, m.cellW, m.colGap, m.weekFont, m.weekH);
+  left.addSpacer(1.5);
+
   const days = data.days || [];
+  const cellOpts = {
+    cellW: m.cellW,
+    cellH: m.cellH,
+    compact: true,
+    numFont: m.numFont,
+    shFont: m.shFont,
+  };
   for (let r = 0; r < 6; r++) {
     const row = left.addStack();
     row.layoutHorizontally();
-    row.spacing = 2;
+    row.spacing = m.colGap;
     for (let c = 0; c < 7; c++) {
       const cell = days[r * 7 + c];
       if (cell) {
-        addDayCell(row, cell, cellW, 16.5, true);
+        addDayCell(row, cell, cellOpts);
       }
     }
-    if (r < 5) left.addSpacer(1);
+    if (r < 5) left.addSpacer(m.rowGap);
   }
 
   const vDiv = main.addStack();
   vDiv.backgroundColor = C_DIVIDER;
-  vDiv.size = new Size(1, 130);
+  vDiv.size = new Size(1, m.leftH - 4);
 
   const right = main.addStack();
   right.layoutVertically();
 
+  const todayDayNum = getTodayDayNumber(data, now);
   const rHead = right.addStack();
   rHead.layoutHorizontally();
-  const hoyLbl = rHead.addText(fromCache ? "HOY · CACHÉ" : "HOY");
+  const hoyLbl = rHead.addText(
+    "HOY " + todayDayNum + (fromCache ? " · CACHÉ" : "")
+  );
   hoyLbl.font = Font.heavySystemFont(9.5);
   hoyLbl.textColor = C_CORAL;
+  hoyLbl.lineLimit = 1;
+  hoyLbl.minimumScaleFactor = 0.75;
   rHead.addSpacer();
 
   const todayAgenda = data.todayAgenda || { shift: null, holiday: null, items: [] };
@@ -527,6 +902,7 @@ function buildMediumWidget(data, fromCache) {
     shTxt.font = Font.boldSystemFont(9);
     shTxt.textColor = safeHexColor(todayAgenda.shift.color);
     shTxt.lineLimit = 1;
+    shTxt.minimumScaleFactor = 0.75;
   }
 
   if (todayAgenda.holiday) {
@@ -541,14 +917,17 @@ function buildMediumWidget(data, fromCache) {
     holTxt.font = Font.boldSystemFont(8.5);
     holTxt.textColor = C_HOLIDAY;
     holTxt.lineLimit = 1;
+    holTxt.minimumScaleFactor = 0.75;
   }
 
   right.addSpacer(5);
-  const items = (todayAgenda.items || []).slice(0, 4);
+  const items = (todayAgenda.items || []).slice(0, m.maxAgenda);
   if (items.length === 0) {
     const empty = right.addText("Sin eventos hoy");
     empty.font = Font.mediumSystemFont(10.5);
     empty.textColor = C_SUB;
+    empty.lineLimit = 1;
+    empty.minimumScaleFactor = 0.8;
   } else {
     for (let i = 0; i < items.length; i++) {
       addAgendaRow(right, items[i], true);
@@ -560,61 +939,60 @@ function buildMediumWidget(data, fromCache) {
   return w;
 }
 
-function buildSmallWidget(data) {
+function buildSmallWidget(data, fromCache, now) {
+  const m = getLayoutMetrics().small;
+
   const w = new ListWidget();
   w.backgroundColor = C_BG;
-  w.setPadding(10, 10, 10, 10);
+  w.setPadding(m.padV, m.padH, m.padV, m.padH);
   w.url = (data.appUrl || API_BASE_URL) + "/calendar";
-  w.refreshAfterDate = new Date(Date.now() + 30 * 60 * 1000);
+  w.refreshAfterDate = computeNextRefreshDate(now, fromCache);
 
   const mTitle = w.addText(data.monthLabel || "Calendario");
-  mTitle.font = Font.boldSystemFont(11);
+  mTitle.font = Font.boldSystemFont(m.titleFont);
   mTitle.textColor = C_CORAL;
   mTitle.lineLimit = 1;
-  w.addSpacer(4);
-
-  const cellW = 18;
-  const wk = w.addStack();
-  wk.layoutHorizontally();
-  wk.spacing = 1.5;
-  for (let i = 0; i < 7; i++) {
-    const col = wk.addStack();
-    col.size = new Size(cellW, 10);
-    col.addSpacer();
-    const l = col.addText(WEEKDAYS[i]);
-    l.font = Font.boldSystemFont(7.5);
-    l.textColor = C_MUTED;
-    col.addSpacer();
-  }
+  mTitle.minimumScaleFactor = 0.8;
   w.addSpacer(2);
 
+  addWeekdayHeader(w, m.cellW, m.colGap, m.weekFont, m.weekH);
+  w.addSpacer(1.5);
+
   const days = data.days || [];
+  const cellOpts = {
+    cellW: m.cellW,
+    cellH: m.cellH,
+    compact: true,
+    numFont: m.numFont,
+    shFont: m.shFont,
+  };
   for (let r = 0; r < 6; r++) {
     const row = w.addStack();
     row.layoutHorizontally();
-    row.spacing = 1.5;
+    row.spacing = m.colGap;
     for (let c = 0; c < 7; c++) {
       const cell = days[r * 7 + c];
       if (cell) {
-        addDayCell(row, cell, cellW, 17, true);
+        addDayCell(row, cell, cellOpts);
       }
     }
-    if (r < 5) w.addSpacer(1);
+    if (r < 5) w.addSpacer(m.rowGap);
   }
   return w;
 }
 
 async function main() {
-  const { data, fromCache, error } = await loadMonthData();
+  const now = new Date();
+  const { data, fromCache, error } = await loadMonthData(now);
   let widget;
   if (!data) {
-    widget = buildErrorWidget(error || "Sin conexión");
+    widget = buildErrorWidget(error || "Sin conexión", now);
   } else if (config.widgetFamily === "small") {
-    widget = buildSmallWidget(data);
+    widget = buildSmallWidget(data, fromCache, now);
   } else if (config.widgetFamily === "medium") {
-    widget = buildMediumWidget(data, fromCache);
+    widget = buildMediumWidget(data, fromCache, now);
   } else {
-    widget = buildLargeWidget(data, fromCache);
+    widget = buildLargeWidget(data, fromCache, now);
   }
 
   if (config.runsInWidget) {

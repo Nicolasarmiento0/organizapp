@@ -36,7 +36,10 @@ import {
   type AuthenticatedUser,
   type CloudflareBindings,
 } from './auth';
-import { getLocalDateAndTimeParts } from './universityNotifications';
+import {
+  diffDateKeysInDays,
+  getLocalDateAndTimeParts,
+} from './universityNotifications';
 
 export interface WidgetAppVariables {
   user: AuthenticatedUser;
@@ -555,7 +558,13 @@ export function registerWidgetRoutes(
     const user = c.get('user');
     const tz = sanitizeTimeZone(c.req.query('tz'));
     const nowMs = Date.now();
-    const { dateKey: todayKey } = getLocalDateAndTimeParts(nowMs, tz);
+    const { dateKey: serverTodayKey } = getLocalDateAndTimeParts(nowMs, tz);
+    const rawToday = c.req.query('today');
+    const todayKey =
+      isValidDateKey(rawToday) &&
+      Math.abs(diffDateKeysInDays(rawToday.trim(), serverTodayKey)) <= 1
+        ? rawToday.trim()
+        : serverTodayKey;
     const [todayYStr, todayMStr] = todayKey.split('-');
 
     const requestedYear = Number(c.req.query('year'));
@@ -895,6 +904,9 @@ export function registerWidgetRoutes(
     const todayHoliday = todayCell?.holiday ?? null;
     const todayItems = todayCell?.items ?? [];
 
+    c.header('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+    c.header('Pragma', 'no-cache');
+
     return c.json({
       ok: true,
       year,
@@ -1147,6 +1159,9 @@ export function registerWidgetRoutes(
     const completedCount = enriched.filter((h) => h.completedToday).length;
     const percent =
       totalScheduled > 0 ? Math.round((completedCount / totalScheduled) * 100) : 0;
+
+    c.header('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+    c.header('Pragma', 'no-cache');
 
     return c.json({
       ok: true,
