@@ -8,13 +8,22 @@ import {
   subscribeDatabaseChanges,
 } from '../../db/client';
 import { triggerBackgroundSync } from '../../db/sync';
+import { getStoredItem, saveStoredItem } from '../../services/storage';
 import { insertTaskOfflineFirst } from '../today';
 import {
   createBlock,
+  loadDocumentForPage,
   sanitizeLegacyNotePageRecord,
   serializeBlocksToMarkdown,
   type NoteBlock,
 } from './noteBlocks';
+import {
+  encodeFallbackPageIcon,
+  parseNoteMeta,
+  serializeDocumentV2Json,
+  type NotePageIconStyle,
+  type NotePageMeta,
+} from './noteDocument';
 import {
   instantiateNoteTemplate,
   type NoteTemplateId,
@@ -33,10 +42,16 @@ import {
   setNotePinLockedInTags,
 } from './notePinLock';
 
+const RECENT_VISITS_STORAGE_KEY = 'organiza_notes_recent_visits_v1';
+
+export type NotesWorkspaceView = 'home' | 'library' | 'agenda' | 'page';
+
 export interface CreateNotePageInput {
   title: string;
   contentMarkdown?: string;
   blocksJson?: string | null;
+  meta?: NotePageMeta;
+  blocks?: NoteBlock[];
   icon?: string;
   tags?: string[];
   isPinned?: boolean;
@@ -58,14 +73,29 @@ export interface UpdateNotePageInput {
 
 export function insertNotePageOfflineFirst(input: CreateNotePageInput): NotePageRecord {
   const now = nextMonotonicTimestamp();
+  const initialBlocks = input.blocks ?? (input.blocksJson ? null : [createBlock('paragraph', { text: '' })]);
+  const computedBlocksJson =
+    input.blocksJson !== undefined
+      ? input.blocksJson
+      : serializeDocumentV2Json(input.meta ?? {}, initialBlocks ?? [createBlock('paragraph', { text: '' })]);
+  const computedMarkdown =
+    input.contentMarkdown !== undefined
+      ? input.contentMarkdown
+      : initialBlocks
+        ? serializeBlocksToMarkdown(initialBlocks)
+        : '';
+  const fallbackIcon = input.meta?.iconStyle
+    ? encodeFallbackPageIcon(input.meta.iconStyle, input.icon)
+    : input.icon ?? 'FileText';
+
   const record: NotePageRecord = {
     id: createLocalId(),
     userId: input.userId || localStore.getActiveUserId(),
     parentId: input.parentId ?? null,
     title: input.title.trim(),
-    icon: input.icon ?? 'FileText',
-    contentMarkdown: input.contentMarkdown ?? '',
-    blocksJson: input.blocksJson ?? null,
+    icon: fallbackIcon,
+    contentMarkdown: computedMarkdown,
+    blocksJson: computedBlocksJson,
     tags: JSON.stringify(input.tags ?? ['Notas']),
     isPinned: input.isPinned ?? false,
     sortOrder: input.sortOrder ?? 0,
@@ -105,9 +135,9 @@ export function sanitizeLegacyNotePagesInStore(): number {
 }
 
 /**
- * FASE 2 — PASOS 1–4:
- * Hook Offline-First para Workspace estilo Notion + Obsidian
- * (Subpáginas infinitas, FTS5/Spotlight, Editor por Bloques, Nota->Hoy y Plantillas).
+ * Hook Offline-First para Workspace estilo Notion:
+ * Vista Home / Biblioteca / Agenda / Página, Recientes, Favoritos, Árbol infinito,
+ * NoteDocumentV2 (Portadas, Íconos con color/emoji/imagen, Propiedades, Bloques avanzados, Bases de datos).
  */
 export function useNotesWorkspace(userId = '') {
   const [pages, setPages] = useState<NotePageRecord[]>(() => localStore.getNotePages());
@@ -115,10 +145,57 @@ export function useNotesWorkspace(userId = '') {
     localStore.getDeletedNotePages()
   );
   const [tasks, setTasks] = useState<TaskRecord[]>(() => localStore.getTasks());
+  const [activeView, setActiveView] = useState<NotesWorkspaceView>('home');
   const [activePageId, setActivePageId] = useState<string | null>(() => {
     const initial = localStore.getNotePages();
     return initial[0]?.id ?? null;
   });
+  const [recentVisits, setRecentVisits] = useState<Record<string, number>>({});
+
+  useEffect(() => {
+    let mounted = true;
+    void getStoredItem(RECENT_VISITS_STORAGE_KEY).then((raw) => {
+      if (!mounted || !raw) return;
+      try {
+        const parsed = JSON.parse(raw) as unknown;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          const clean: Record<string, number> = {};
+          for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+            if (typeof v === 'number' && Number.isFinite(v)) {
+              clean[k] = v;
+            }
+          }
+          setRecentVisits(clean);
+        }
+      } catch {
+        // Ignorar JSON corrupto
+      }
+    });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const recordPageVisit = useCallback((pageId: string) => {
+    const now = Date.now();
+    setRecentVisits((prev) => {
+      const next = { ...prev, [pageId]: now };
+      // Mantener las últimas 60 visitas para evitar crecimiento indefinido
+      const entries = Object.entries(next).sort((a, b) => b[1] - a[1]).slice(0, 60);
+      const trimmed = Object.fromEntries(entries);
+      void saveStoredItem(RECENT_VISITS_STORAGE_KEY, JSON.stringify(trimmed));
+      return trimmed;
+    });
+  }, []);
+
+  const openPage = useCallback(
+    (pageId: string) => {
+      setActivePageId(pageId);
+      setActiveView('page');
+      recordPageVisit(pageId);
+    },
+    [recordPageVisit]
+  );
 
   const refreshAll = useCallback(() => {
     const nextPages = localStore.getNotePages();
@@ -153,6 +230,14 @@ export function useNotesWorkspace(userId = '') {
     [pages]
   );
 
+  const recentPages = useMemo(() => {
+    return [...pages].sort((a, b) => {
+      const scoreA = Math.max(recentVisits[a.id] ?? 0, a.updatedAt);
+      const scoreB = Math.max(recentVisits[b.id] ?? 0, b.updatedAt);
+      return scoreB - scoreA;
+    });
+  }, [pages, recentVisits]);
+
   const tree: NoteTreeNode[] = useMemo(() => buildNoteTree(pages), [pages]);
 
   const breadcrumbs = useMemo(
@@ -180,32 +265,43 @@ export function useNotesWorkspace(userId = '') {
     (input: CreateNotePageInput) => {
       const created = insertNotePageOfflineFirst({ ...input, userId });
       setActivePageId(created.id);
+      setActiveView('page');
+      recordPageVisit(created.id);
       return created;
     },
-    [userId]
+    [userId, recordPageVisit]
   );
 
-  const createSubpage = useCallback(
-    (parentId: string, title = '') => {
+  const createSubpageRecord = useCallback(
+    (parentId: string | null, title = '', initialMeta?: NotePageMeta) => {
       const siblings = localStore
         .getNotePages()
-        .filter((p) => p.parentId === parentId);
+        .filter((p) => (p.parentId ?? null) === parentId);
       const initialBlocks = [createBlock('paragraph', { text: '' })];
-      const created = insertNotePageOfflineFirst({
+      return insertNotePageOfflineFirst({
         title: title.trim(),
         parentId,
         icon: 'FileText',
-        blocksJson: JSON.stringify(initialBlocks),
-        contentMarkdown: '',
+        meta: initialMeta,
+        blocks: initialBlocks,
         tags: ['Subpágina'],
         isPinned: false,
         sortOrder: siblings.length,
         userId,
       });
-      setActivePageId(created.id);
-      return created;
     },
     [userId]
+  );
+
+  const createSubpage = useCallback(
+    (parentId: string, title = '', initialMeta?: NotePageMeta) => {
+      const created = createSubpageRecord(parentId, title, initialMeta);
+      setActivePageId(created.id);
+      setActiveView('page');
+      recordPageVisit(created.id);
+      return created;
+    },
+    [createSubpageRecord, recordPageVisit]
   );
 
   const createFromTemplate = useCallback(
@@ -215,16 +311,19 @@ export function useNotesWorkspace(userId = '') {
         title: tpl.title,
         icon: tpl.icon,
         tags: tpl.tags,
-        blocksJson: JSON.stringify(tpl.blocks),
+        meta: tpl.meta,
+        blocks: tpl.blocks,
         contentMarkdown: tpl.contentMarkdown,
         parentId,
         isPinned: false,
         userId,
       });
       setActivePageId(created.id);
+      setActiveView('page');
+      recordPageVisit(created.id);
       return created;
     },
-    [userId]
+    [userId, recordPageVisit]
   );
 
   const updatePage = useCallback((pageId: string, input: UpdateNotePageInput) => {
@@ -271,12 +370,48 @@ export function useNotesWorkspace(userId = '') {
   );
 
   const updatePageBlocks = useCallback(
-    (pageId: string, title: string, blocks: NoteBlock[]) => {
+    (
+      pageId: string,
+      title: string,
+      blocks: NoteBlock[],
+      metaOverride?: NotePageMeta
+    ) => {
+      const existing = localStore.getNotePageById(pageId);
+      const nextMeta = metaOverride ?? parseNoteMeta(existing);
       const contentMarkdown = serializeBlocksToMarkdown(blocks);
-      const blocksJson = JSON.stringify(blocks);
+      const blocksJson = serializeDocumentV2Json(nextMeta, blocks);
       updatePage(pageId, { title, contentMarkdown, blocksJson });
     },
     [updatePage]
+  );
+
+  const updatePageMeta = useCallback(
+    (pageId: string, metaPatch: Partial<NotePageMeta>) => {
+      const existing = localStore.getNotePageById(pageId);
+      if (!existing) return;
+      const doc = loadDocumentForPage(existing);
+      const nextMeta: NotePageMeta = {
+        ...doc.meta,
+        ...metaPatch,
+      };
+      const blocksJson = serializeDocumentV2Json(nextMeta, doc.blocks);
+      const nextIcon =
+        metaPatch.iconStyle !== undefined
+          ? encodeFallbackPageIcon(metaPatch.iconStyle, existing.icon)
+          : undefined;
+      updatePage(pageId, {
+        blocksJson,
+        ...(nextIcon !== undefined ? { icon: nextIcon } : {}),
+      });
+    },
+    [updatePage]
+  );
+
+  const updatePageIconStyle = useCallback(
+    (pageId: string, iconStyle: NotePageIconStyle) => {
+      updatePageMeta(pageId, { iconStyle });
+    },
+    [updatePageMeta]
   );
 
   const promoteBlockToTask = useCallback(
@@ -284,7 +419,6 @@ export function useNotesWorkspace(userId = '') {
       const cleanTitle = block.text.trim();
       if (!cleanTitle) return null;
 
-      // Si ya existe tarea vinculada a este bloque, retorna la existente
       const existing = localStore
         .getTasks()
         .find((t) => t.sourcePageId === page.id && t.sourceBlockId === block.id);
@@ -348,9 +482,11 @@ export function useNotesWorkspace(userId = '') {
         userId,
       });
       setActivePageId(created.id);
+      setActiveView('page');
+      recordPageVisit(created.id);
       return created;
     },
-    [userId]
+    [userId, recordPageVisit]
   );
 
   const movePage = useCallback((pageId: string, newParentId: string | null) => {
@@ -396,6 +532,9 @@ export function useNotesWorkspace(userId = '') {
             ? target.parentId
             : remaining[0]?.id ?? null;
         setActivePageId(fallbackParent);
+        if (!fallbackParent) {
+          setActiveView('home');
+        }
       }
 
       notifyDatabaseChanged();
@@ -404,25 +543,30 @@ export function useNotesWorkspace(userId = '') {
     [activePageId]
   );
 
-  const restorePage = useCallback((pageId: string) => {
-    const target = localStore.getNotePageById(pageId);
-    if (!target) return;
-    const parent = target.parentId
-      ? localStore.getNotePageById(target.parentId)
-      : undefined;
-    const restoredParentId =
-      parent && !parent.deletedAt ? target.parentId : null;
+  const restorePage = useCallback(
+    (pageId: string) => {
+      const target = localStore.getNotePageById(pageId);
+      if (!target) return;
+      const parent = target.parentId
+        ? localStore.getNotePageById(target.parentId)
+        : undefined;
+      const restoredParentId =
+        parent && !parent.deletedAt ? target.parentId : null;
 
-    localStore.updateNotePage(pageId, {
-      deletedAt: null,
-      parentId: restoredParentId,
-      isDirty: true,
-      updatedAt: nextMonotonicTimestamp(target.updatedAt),
-    });
-    setActivePageId(pageId);
-    notifyDatabaseChanged();
-    triggerBackgroundSync();
-  }, []);
+      localStore.updateNotePage(pageId, {
+        deletedAt: null,
+        parentId: restoredParentId,
+        isDirty: true,
+        updatedAt: nextMonotonicTimestamp(target.updatedAt),
+      });
+      setActivePageId(pageId);
+      setActiveView('page');
+      recordPageVisit(pageId);
+      notifyDatabaseChanged();
+      triggerBackgroundSync();
+    },
+    [recordPageVisit]
+  );
 
   const searchPages = useCallback((query: string, limit = 20): NotePageRecord[] => {
     return localStore.searchNotePages(query, limit);
@@ -432,19 +576,28 @@ export function useNotesWorkspace(userId = '') {
     pages,
     deletedPages,
     pinnedPages,
+    recentPages,
+    recentVisits,
     tree,
+    activeView,
+    setActiveView,
     activePage,
     activePageId,
     setActivePageId,
+    openPage,
+    recordPageVisit,
     breadcrumbs,
     activeSubpages,
     linkedTasksByBlockId,
     createPage,
     createSubpage,
+    createSubpageRecord,
     createFromTemplate,
     updatePage,
     updatePageMarkdown,
     updatePageBlocks,
+    updatePageMeta,
+    updatePageIconStyle,
     promoteBlockToTask,
     togglePinPage,
     setPagePinLocked,

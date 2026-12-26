@@ -12,33 +12,26 @@ import {
 } from 'react-native';
 import { useLocalSearchParams, usePathname, useRouter } from 'expo-router';
 import {
-  Check,
   ChevronRight,
-  Copy,
-  DocumentAdd,
-  FileText,
-  FolderOpen,
   Hash,
+  Home,
   ListCheck,
   Lock,
   Maximize2,
   Minimize2,
-  MoveRight,
+  Palette,
   PanelLeft,
-  Pin,
   Plus,
   Redo,
   Search,
   Sparkles,
-  Trash2,
+  Star,
   Undo,
   Unlock,
   X,
 } from '../../src/components/icons';
 import { fontFamilies, radii, spacing, typography } from '../../src/theme/tokens';
 import { useTheme } from '../../src/theme/ThemeContext';
-import { LiquidGlassCard } from '../../src/components/glass/LiquidGlassCard';
-import { MacIconBadge } from '../../src/components/glass/MacIconBadge';
 import { copyTextToClipboard } from '../../src/utils/clipboard';
 import {
   compressWebImageFile,
@@ -48,27 +41,42 @@ import {
   computeChecklistProgress,
   computeNoteMetrics,
   createBlock,
+  createPageProperty,
   getDirectChildren,
   getNoteDisplayTitle,
   getNotePreviewText,
   hasCustomNoteTitle,
   isNotePinLocked,
-  loadBlocksForPage,
+  loadDocumentForPage,
   normalizeEditableNoteTitle,
+  NoteAgendaView,
   NoteBlockEditor,
+  NoteCoverHeader,
+  NoteHomeView,
   NoteIconPickerModal,
+  NoteLibraryView,
   NoteMoveModal,
+  NotePageIcon,
+  NotePageMenuModal,
   NotePinLockView,
   NotePinModal,
-  NoteSidebarTree,
+  NotePropertiesPanel,
   NoteSpotlightModal,
   NoteTemplatesModal,
   NoteTrashModal,
-  resolveNoteIcon,
+  NotionSidebar,
+  resolveEffectivePageIconStyle,
   serializeBlocksToMarkdown,
   useNoteHistory,
+  useNotesUpcomingEvents,
   useNotesWorkspace,
+  type DatabaseRow,
   type NoteBlock,
+  type NotePageCover,
+  type NotePageIconStyle,
+  type NotePageMeta,
+  type NotePageProperty,
+  type NotesUpcomingEventItem,
   type NoteTemplateId,
 } from '../../src/features/notes';
 import { authClient, resolveActiveUserId } from '../../src/services/authClient';
@@ -102,18 +110,23 @@ export default function NotesWorkspaceScreen() {
     pages,
     deletedPages,
     pinnedPages,
+    recentPages,
     tree,
+    activeView,
+    setActiveView,
     activePage,
-    activePageId,
-    setActivePageId,
+    openPage,
     breadcrumbs,
     activeSubpages,
     linkedTasksByBlockId,
     createPage,
     createSubpage,
+    createSubpageRecord,
     createFromTemplate,
     updatePage,
     updatePageBlocks,
+    updatePageMeta,
+    updatePageIconStyle,
     promoteBlockToTask,
     togglePinPage,
     setPagePinLocked,
@@ -124,6 +137,8 @@ export default function NotesWorkspaceScreen() {
     searchPages,
   } = useNotesWorkspace(activeUserId);
 
+  const upcomingEvents = useNotesUpcomingEvents(14, isDark);
+
   const {
     canUndo,
     canRedo,
@@ -132,12 +147,15 @@ export default function NotesWorkspaceScreen() {
     redo: popRedoSnapshot,
   } = useNoteHistory(activePage?.id ?? null);
 
+  const initialDoc = activePage
+    ? loadDocumentForPage(activePage)
+    : { meta: {}, blocks: [createBlock('paragraph')] };
+
   const [draftTitle, setDraftTitle] = useState(
     activePage ? normalizeEditableNoteTitle(activePage.title) : ''
   );
-  const [draftBlocks, setDraftBlocks] = useState<NoteBlock[]>(() =>
-    activePage ? loadBlocksForPage(activePage) : [createBlock('paragraph')]
-  );
+  const [draftBlocks, setDraftBlocks] = useState<NoteBlock[]>(initialDoc.blocks);
+  const [draftMeta, setDraftMeta] = useState<NotePageMeta>(initialDoc.meta);
 
   const [sidebarOpenDesktop, setSidebarOpenDesktop] = useState(true);
   const [focusMode, setFocusMode] = useState(false);
@@ -145,6 +163,8 @@ export default function NotesWorkspaceScreen() {
   const [spotlightOpen, setSpotlightOpen] = useState(false);
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const [iconPickerOpen, setIconPickerOpen] = useState(false);
+  const [coverPickerOpen, setCoverPickerOpen] = useState(false);
+  const [pageMenuOpen, setPageMenuOpen] = useState(false);
   const [moveModalOpen, setMoveModalOpen] = useState(false);
   const [trashModalOpen, setTrashModalOpen] = useState(false);
   const [removePinModalOpen, setRemovePinModalOpen] = useState(false);
@@ -163,14 +183,18 @@ export default function NotesWorkspaceScreen() {
 
   const draftStateRef = useRef({
     activePage,
+    activeView,
     draftTitle: '',
-    draftBlocks: draftBlocks,
+    draftBlocks,
+    draftMeta,
     isActivePageLocked: false,
   });
   draftStateRef.current = {
     activePage,
+    activeView,
     draftTitle,
     draftBlocks,
+    draftMeta,
     isActivePageLocked,
   };
 
@@ -179,6 +203,8 @@ export default function NotesWorkspaceScreen() {
     spotlightOpen ||
     templatesOpen ||
     iconPickerOpen ||
+    coverPickerOpen ||
+    pageMenuOpen ||
     moveModalOpen ||
     trashModalOpen ||
     removePinModalOpen;
@@ -209,13 +235,16 @@ export default function NotesWorkspaceScreen() {
     };
   }, []);
 
-  const notesPalette = theme.modules.notes;
-  const headingContrastColor = isDark ? theme.textPrimary : '#0F1115';
+  const headingContrastColor = isDark ? theme.textPrimary : '#111318';
   const notePlaceholderColor = isDark
-    ? 'rgba(245, 247, 250, 0.28)'
-    : 'rgba(15, 17, 21, 0.30)';
+    ? 'rgba(245, 247, 250, 0.26)'
+    : 'rgba(15, 17, 21, 0.28)';
+  const subtleBorder = isDark
+    ? 'rgba(255, 255, 255, 0.08)'
+    : 'rgba(15, 17, 21, 0.08)';
+  const canvasSurface = isDark ? '#0D0F14' : '#FFFFFF';
 
-  // Navegación profunda por ?pageId=... desde Recordatorios o Dashboard
+  // Navegación profunda por ?pageId=...
   useEffect(() => {
     const targetId = typeof params.pageId === 'string' ? params.pageId : null;
     if (
@@ -224,11 +253,11 @@ export default function NotesWorkspaceScreen() {
       pages.some((p) => p.id === targetId)
     ) {
       lastAppliedParamPageIdRef.current = targetId;
-      setActivePageId(targetId);
+      openPage(targetId);
     }
-  }, [params.pageId, pages, setActivePageId]);
+  }, [params.pageId, pages, openPage]);
 
-  // Navegación rápida por ?new=1 desde Widget / Atajo para crear nota al instante
+  // Navegación rápida por ?new=1
   useEffect(() => {
     const rawNew = typeof params.new === 'string' ? params.new.trim() : '';
     if (!rawNew || rawNew === '0' || rawNew === 'false') {
@@ -249,17 +278,20 @@ export default function NotesWorkspaceScreen() {
 
   useEffect(() => {
     if (activePage) {
+      const doc = loadDocumentForPage(activePage);
       setDraftTitle(normalizeEditableNoteTitle(activePage.title));
-      setDraftBlocks(loadBlocksForPage(activePage));
+      setDraftBlocks(doc.blocks);
+      setDraftMeta(doc.meta);
     } else {
       setDraftTitle('');
       setDraftBlocks([createBlock('paragraph')]);
+      setDraftMeta({});
     }
     setUnlockedPageId((prev) => (prev === activePage?.id ? prev : null));
     setRemovePinModalOpen(false);
   }, [activePage?.id]);
 
-  // Re-bloquea automáticamente cualquier nota desbloqueada al salir de la pestaña Notas
+  // Re-bloquea notas protegidas al salir de Notas
   useEffect(() => {
     if (pathname !== '/notes') {
       setUnlockedPageId(null);
@@ -267,7 +299,7 @@ export default function NotesWorkspaceScreen() {
     }
   }, [pathname]);
 
-  // Atajo global Cmd+K / Ctrl+K + guard CapsLock título + pegar imágenes del portapapeles (Web) -> WebP ~80 KB -> Cloudflare R2
+  // Atajos Web: Cmd+K, Undo/Redo, CapsLock guard, pegar imágenes (Ctrl/Cmd+V) y drag & drop de fotos
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof window === 'undefined') {
       return undefined;
@@ -340,7 +372,7 @@ export default function NotesWorkspaceScreen() {
             try {
               titleEl.setSelectionRange(sel.start, sel.end);
             } catch {
-              // Ignorar si no soporta selección
+              // Ignorar
             }
           }
         }
@@ -358,7 +390,13 @@ export default function NotesWorkspaceScreen() {
       }
 
       const actions = historyActionsRef.current;
-      if (actions.anyModalOpen || actions.isActivePageLocked) return;
+      if (
+        actions.anyModalOpen ||
+        actions.isActivePageLocked ||
+        draftStateRef.current.activeView !== 'page'
+      ) {
+        return;
+      }
 
       const key = event.key.toLowerCase();
       if ((event.metaKey || event.ctrlKey) && !event.altKey && key === 'z') {
@@ -379,45 +417,39 @@ export default function NotesWorkspaceScreen() {
       }
     };
 
-    const handlePaste = (event: ClipboardEvent) => {
-      const items = event.clipboardData?.items;
-      if (!items) return;
-      const imageItem = Array.from(items).find((it) =>
-        it.type.startsWith('image/')
-      );
-      const file = imageItem?.getAsFile();
+    const appendWebImageFile = async (file: File) => {
       const snap = draftStateRef.current;
-      if (!file || !snap.activePage || snap.isActivePageLocked) return;
-
-      event.preventDefault();
+      if (snap.activeView !== 'page' || !snap.activePage || snap.isActivePageLocked) {
+        return;
+      }
       const targetPageId = snap.activePage.id;
+      const compressed = await compressWebImageFile(file, 'inline');
+      const sizeKb = Math.max(1, Math.round(compressed.sizeBytes / 1024));
+      const imgBlock = createBlock('image', {
+        imageUrl: compressed.dataUrl,
+        imageSizeKb: sizeKb,
+        imageStatus: 'uploading',
+        imageWidthPercent: 100,
+        imageAlign: 'center',
+      });
 
-      void (async () => {
-        const compressed = await compressWebImageFile(file);
-        const sizeKb = Math.max(1, Math.round(compressed.sizeBytes / 1024));
-        const imgBlock = createBlock('image', {
-          imageUrl: compressed.dataUrl,
-          imageSizeKb: sizeKb,
-          imageStatus: 'uploading',
-        });
+      const cur = draftStateRef.current;
+      if (cur.activePage?.id !== targetPageId) return;
+      const withImg = [...cur.draftBlocks, imgBlock];
+      historyActionsRef.current.recordChange(
+        targetPageId,
+        { title: cur.draftTitle, blocks: cur.draftBlocks },
+        { title: cur.draftTitle, blocks: withImg }
+      );
+      setDraftBlocks(withImg);
+      updatePageBlocks(targetPageId, cur.draftTitle, withImg, cur.draftMeta);
 
-        const cur = draftStateRef.current;
-        if (cur.activePage?.id !== targetPageId) return;
-        const withImg = [...cur.draftBlocks, imgBlock];
-        historyActionsRef.current.recordChange(
-          targetPageId,
-          { title: cur.draftTitle, blocks: cur.draftBlocks },
-          { title: cur.draftTitle, blocks: withImg }
-        );
-        setDraftBlocks(withImg);
-        updatePageBlocks(targetPageId, cur.draftTitle, withImg);
-
-        const uploaded = await uploadCompressedImageToR2(compressed);
-        const after = draftStateRef.current;
-        if (after.activePage?.id !== targetPageId) return;
-        const finalized = after.draftBlocks.map((b) =>
-          b.id === imgBlock.id
-            ? {
+      const uploaded = await uploadCompressedImageToR2(compressed);
+      const after = draftStateRef.current;
+      if (after.activePage?.id !== targetPageId) return;
+      const finalized = after.draftBlocks.map((b) =>
+        b.id === imgBlock.id
+          ? {
               ...b,
               imageUrl: uploaded.url,
               imageKey: uploaded.key || undefined,
@@ -426,11 +458,52 @@ export default function NotesWorkspaceScreen() {
                 ? ('r2' as const)
                 : ('local' as const),
             }
-            : b
-        );
-        setDraftBlocks(finalized);
-        updatePageBlocks(targetPageId, after.draftTitle, finalized);
-      })();
+          : b
+      );
+      setDraftBlocks(finalized);
+      updatePageBlocks(targetPageId, after.draftTitle, finalized, after.draftMeta);
+    };
+
+    const handlePaste = (event: ClipboardEvent) => {
+      const items = event.clipboardData?.items;
+      if (!items) return;
+      const imageItem = Array.from(items).find((it) =>
+        it.type.startsWith('image/')
+      );
+      const file = imageItem?.getAsFile();
+      const snap = draftStateRef.current;
+      if (
+        !file ||
+        snap.activeView !== 'page' ||
+        !snap.activePage ||
+        snap.isActivePageLocked
+      ) {
+        return;
+      }
+      event.preventDefault();
+      void appendWebImageFile(file);
+    };
+
+    const handleDragOver = (event: DragEvent) => {
+      if (draftStateRef.current.activeView !== 'page') return;
+      if (event.dataTransfer?.types?.includes('Files')) {
+        event.preventDefault();
+      }
+    };
+
+    const handleDrop = (event: DragEvent) => {
+      const snap = draftStateRef.current;
+      if (snap.activeView !== 'page' || !snap.activePage || snap.isActivePageLocked) {
+        return;
+      }
+      const files = Array.from(event.dataTransfer?.files ?? []).filter((f) =>
+        f.type.startsWith('image/')
+      );
+      if (files.length === 0) return;
+      event.preventDefault();
+      for (const file of files.slice(0, 4)) {
+        void appendWebImageFile(file);
+      }
     };
 
     document.addEventListener('focusout', handleTitleFocusOut, true);
@@ -438,12 +511,16 @@ export default function NotesWorkspaceScreen() {
     window.addEventListener('keyup', handleCapsLockTitle, true);
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('paste', handlePaste);
+    window.addEventListener('dragover', handleDragOver);
+    window.addEventListener('drop', handleDrop);
     return () => {
       document.removeEventListener('focusout', handleTitleFocusOut, true);
       window.removeEventListener('keydown', handleCapsLockTitle, true);
       window.removeEventListener('keyup', handleCapsLockTitle, true);
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('paste', handlePaste);
+      window.removeEventListener('dragover', handleDragOver);
+      window.removeEventListener('drop', handleDrop);
     };
   }, [updatePageBlocks]);
 
@@ -478,6 +555,7 @@ export default function NotesWorkspaceScreen() {
       activePage: curPage,
       draftTitle: curTitle,
       draftBlocks: curBlocks,
+      draftMeta: curMeta,
     } = draftStateRef.current;
     if (!curPage) return;
 
@@ -490,12 +568,11 @@ export default function NotesWorkspaceScreen() {
     setDraftTitle(restored.title);
     setDraftBlocks(restored.blocks);
     draftStateRef.current = {
-      activePage: curPage,
+      ...draftStateRef.current,
       draftTitle: restored.title,
       draftBlocks: restored.blocks,
-      isActivePageLocked: draftStateRef.current.isActivePageLocked,
     };
-    updatePageBlocks(curPage.id, restored.title, restored.blocks);
+    updatePageBlocks(curPage.id, restored.title, restored.blocks, curMeta);
     showToast(
       {
         message: 'Cambio deshecho',
@@ -512,6 +589,7 @@ export default function NotesWorkspaceScreen() {
       activePage: curPage,
       draftTitle: curTitle,
       draftBlocks: curBlocks,
+      draftMeta: curMeta,
     } = draftStateRef.current;
     if (!curPage) return;
 
@@ -524,12 +602,11 @@ export default function NotesWorkspaceScreen() {
     setDraftTitle(restored.title);
     setDraftBlocks(restored.blocks);
     draftStateRef.current = {
-      activePage: curPage,
+      ...draftStateRef.current,
       draftTitle: restored.title,
       draftBlocks: restored.blocks,
-      isActivePageLocked: draftStateRef.current.isActivePageLocked,
     };
-    updatePageBlocks(curPage.id, restored.title, restored.blocks);
+    updatePageBlocks(curPage.id, restored.title, restored.blocks, curMeta);
     showToast({ message: 'Cambio rehecho', variant: 'undo' }, 2000);
   };
 
@@ -543,46 +620,12 @@ export default function NotesWorkspaceScreen() {
     isActivePageLocked,
   };
 
-  const handleEnablePinLock = () => {
-    if (!activePage) return;
-    setPagePinLocked(activePage.id, true);
-    setUnlockedPageId(null);
-    showToast(
-      {
-        message: 'Nota protegida con PIN de 4 dígitos',
-        variant: 'pin',
-      },
-      2800
-    );
-  };
-
-  const handleLockActivePageNow = () => {
-    if (!activePage) return;
-    setUnlockedPageId(null);
-    showToast({ message: 'Nota bloqueada con PIN', variant: 'pin' }, 2200);
-  };
-
-  const handleUnlockActivePage = () => {
-    if (!activePage) return;
-    setUnlockedPageId(activePage.id);
-    showToast({ message: 'Nota desbloqueada', variant: 'pin' }, 2000);
-  };
-
-  const handleConfirmRemovePin = () => {
-    if (!activePage) return;
-    setPagePinLocked(activePage.id, false);
-    setUnlockedPageId(null);
-    showToast(
-      { message: 'PIN desactivado en esta nota', variant: 'pin' },
-      2600
-    );
-  };
-
   const handleTitleChange = (nextTitle: string) => {
     const {
       activePage: curPage,
       draftTitle: prevTitle,
       draftBlocks: prevBlocks,
+      draftMeta: curMeta,
     } = draftStateRef.current;
 
     if (curPage) {
@@ -592,13 +635,11 @@ export default function NotesWorkspaceScreen() {
         { title: nextTitle, blocks: prevBlocks }
       );
       draftStateRef.current = {
-        activePage: curPage,
+        ...draftStateRef.current,
         draftTitle: nextTitle,
-        draftBlocks: prevBlocks,
-        isActivePageLocked: draftStateRef.current.isActivePageLocked,
       };
       setDraftTitle(nextTitle);
-      updatePageBlocks(curPage.id, nextTitle, prevBlocks);
+      updatePageBlocks(curPage.id, nextTitle, prevBlocks, curMeta);
 
       if (res.largeTextDeletion) {
         showToast(
@@ -621,6 +662,7 @@ export default function NotesWorkspaceScreen() {
       activePage: curPage,
       draftTitle: prevTitle,
       draftBlocks: prevBlocks,
+      draftMeta: curMeta,
     } = draftStateRef.current;
 
     if (curPage) {
@@ -630,13 +672,11 @@ export default function NotesWorkspaceScreen() {
         { title: prevTitle, blocks: nextBlocks }
       );
       draftStateRef.current = {
-        activePage: curPage,
-        draftTitle: prevTitle,
+        ...draftStateRef.current,
         draftBlocks: nextBlocks,
-        isActivePageLocked: draftStateRef.current.isActivePageLocked,
       };
       setDraftBlocks(nextBlocks);
-      updatePageBlocks(curPage.id, prevTitle, nextBlocks);
+      updatePageBlocks(curPage.id, prevTitle, nextBlocks, curMeta);
 
       if (res.deletedBlock) {
         showToast(
@@ -662,6 +702,56 @@ export default function NotesWorkspaceScreen() {
     } else {
       setDraftBlocks(nextBlocks);
     }
+  };
+
+  const patchActiveMeta = (metaPatch: Partial<NotePageMeta>) => {
+    if (!activePage) return;
+    const nextMeta = { ...draftMeta, ...metaPatch };
+    setDraftMeta(nextMeta);
+    draftStateRef.current = { ...draftStateRef.current, draftMeta: nextMeta };
+    updatePageMeta(activePage.id, metaPatch);
+  };
+
+  const handleChangeCover = (cover: NotePageCover | null) => {
+    patchActiveMeta({ cover });
+  };
+
+  const handleChangeProperties = (properties: NotePageProperty[]) => {
+    patchActiveMeta({ properties });
+  };
+
+  const handleSelectIconStyle = (iconStyle: NotePageIconStyle) => {
+    if (!activePage) return;
+    const nextMeta = { ...draftMeta, iconStyle };
+    setDraftMeta(nextMeta);
+    draftStateRef.current = { ...draftStateRef.current, draftMeta: nextMeta };
+    updatePageIconStyle(activePage.id, iconStyle);
+  };
+
+  const handleEnablePinLock = () => {
+    if (!activePage) return;
+    setPagePinLocked(activePage.id, true);
+    setUnlockedPageId(null);
+    showToast({ message: 'Nota protegida con PIN de 4 dígitos', variant: 'pin' }, 2800);
+  };
+
+  const handleLockActivePageNow = () => {
+    if (!activePage) return;
+    setUnlockedPageId(null);
+    showToast({ message: 'Nota bloqueada con PIN', variant: 'pin' }, 2200);
+  };
+
+  const handleUnlockActivePage = () => {
+    if (!activePage) return;
+    setUnlockedPageId(activePage.id);
+    showToast({ message: 'Nota desbloqueada', variant: 'pin' }, 2000);
+  };
+
+  const handleConfirmRemovePin = () => {
+    if (!activePage) return;
+    setPagePinLocked(activePage.id, false);
+    setUnlockedPageId(null);
+    showToast({ message: 'PIN desactivado en esta nota', variant: 'pin' }, 2600);
   };
 
   const handleDeleteActivePage = () => {
@@ -705,27 +795,94 @@ export default function NotesWorkspaceScreen() {
     const created = createPage({
       title: cleanTitle,
       icon: 'FileText',
-      blocksJson: JSON.stringify(initialBlocks),
-      contentMarkdown: '',
+      blocks: initialBlocks,
       tags: ['Workspace'],
       isPinned: false,
     });
     setDraftTitle(normalizeEditableNoteTitle(created.title));
     setDraftBlocks(initialBlocks);
+    setDraftMeta({});
     setMobileDrawerOpen(false);
   };
 
-  const handleCreateSubpage = (parentId: string) => {
-    const created = createSubpage(parentId, '');
+  const handleCreateSubpage = (parentId: string, customTitle = '') => {
+    const created = createSubpage(parentId, customTitle);
+    const doc = loadDocumentForPage(created);
     setDraftTitle(normalizeEditableNoteTitle(created.title));
-    setDraftBlocks(loadBlocksForPage(created));
+    setDraftBlocks(doc.blocks);
+    setDraftMeta(doc.meta);
     setMobileDrawerOpen(false);
+    return created;
+  };
+
+  const handleCreateNoteForEvent = (ev: NotesUpcomingEventItem) => {
+    const created = createPage({
+      title: ev.title,
+      icon: ev.kind === 'university_eval' ? 'GraduationCap' : 'Calendar',
+      meta: {
+        iconStyle: {
+          kind: 'vector',
+          value: ev.kind === 'university_eval' ? 'GraduationCap' : 'Calendar',
+          color: ev.accentColor,
+        },
+        properties: [
+          { ...createPageProperty('date', 'Fecha'), value: ev.dateKey },
+          { ...createPageProperty('status', 'Estado'), value: 'En curso' },
+        ],
+      },
+      blocks: [
+        createBlock('callout', {
+          tone: 'info',
+          text: `${ev.subtitle} · ${ev.rawDateLabel} (${ev.timeLabel})`,
+        }),
+        createBlock('h2', { text: 'Apuntes & Preparación' }),
+        createBlock('checklist', { text: 'Revisar material y objetivos clave' }),
+        createBlock('paragraph', { text: '' }),
+      ],
+      tags: [ev.kind === 'university_eval' ? 'Universidad' : 'Agenda'],
+    });
+    const doc = loadDocumentForPage(created);
+    setDraftTitle(normalizeEditableNoteTitle(created.title));
+    setDraftBlocks(doc.blocks);
+    setDraftMeta(doc.meta);
+    setMobileDrawerOpen(false);
+  };
+
+  const handleCreateSubpageInline = (title: string) => {
+    if (!activePage) return null;
+    return createSubpageRecord(activePage.id, title);
+  };
+
+  const handleOpenOrCreateDatabaseRowPage = (
+    row: DatabaseRow,
+    onAttachPageId: (pageId: string) => void
+  ) => {
+    if (row.pageId && pages.some((p) => p.id === row.pageId)) {
+      openPage(row.pageId);
+      return;
+    }
+    const created = createSubpageRecord(
+      activePage?.id ?? null,
+      row.title.trim() || 'Elemento',
+      {
+        iconStyle: {
+          kind: 'vector',
+          value: row.icon || 'FileText',
+          color: '#EA580C',
+        },
+      }
+    );
+    // Adjunta el ID primero en la base de datos del padre antes de navegar a la nueva página
+    onAttachPageId(created.id);
+    openPage(created.id);
   };
 
   const handleSelectTemplate = (templateId: NoteTemplateId) => {
     const created = createFromTemplate(templateId, null);
+    const doc = loadDocumentForPage(created);
     setDraftTitle(normalizeEditableNoteTitle(created.title));
-    setDraftBlocks(loadBlocksForPage(created));
+    setDraftBlocks(doc.blocks);
+    setDraftMeta(doc.meta);
     setMobileDrawerOpen(false);
   };
 
@@ -740,8 +897,12 @@ export default function NotesWorkspaceScreen() {
     }
   };
 
-  const ActiveIconComp = resolveNoteIcon(activePage?.icon);
+  const activeIconStyle = activePage
+    ? draftMeta.iconStyle ?? resolveEffectivePageIconStyle(activePage)
+    : { kind: 'vector' as const, value: 'FileText' };
   const showDesktopSidebar = isDesktop && sidebarOpenDesktop && !focusMode;
+  const showSubpagesFooter = draftMeta.showSubpagesFooter !== false;
+  const hasCover = Boolean(draftMeta.cover);
 
   return (
     <PlatformSafeAreaView
@@ -753,149 +914,7 @@ export default function NotesWorkspaceScreen() {
       edges={WEB_TAB_SAFE_EDGES}
     >
       <View style={styles.workspaceRoot}>
-        {/* Header superior de pantalla (se oculta en Modo Enfoque) */}
-        {!focusMode ? (
-          <View style={styles.headerRow}>
-            <View style={styles.headerLeft}>
-              {isDesktop ? (
-                <Pressable
-                  onPress={() => setSidebarOpenDesktop((prev) => !prev)}
-                  accessibilityLabel={
-                    sidebarOpenDesktop ? 'Ocultar árbol' : 'Mostrar árbol'
-                  }
-                  style={[
-                    styles.headerIconBtn,
-                    {
-                      backgroundColor: theme.card,
-                      borderColor: theme.glassBorder,
-                    },
-                  ]}
-                >
-                  <PanelLeft
-                    size={17}
-                    color={
-                      sidebarOpenDesktop
-                        ? theme.accentPrimaryLink
-                        : theme.textSecondary
-                    }
-                  />
-                </Pressable>
-              ) : (
-                <Pressable
-                  onPress={() => setMobileDrawerOpen(true)}
-                  accessibilityLabel="Abrir explorador de páginas"
-                  style={[
-                    styles.headerIconBtn,
-                    {
-                      backgroundColor: theme.card,
-                      borderColor: theme.glassBorder,
-                    },
-                  ]}
-                >
-                  <PanelLeft size={17} color={theme.accentPrimaryLink} />
-                </Pressable>
-              )}
-
-              <MacIconBadge
-                icon={FileText}
-                module="notes"
-                containerSize={38}
-                size={19}
-              />
-
-              <View style={styles.headerTitleCol}>
-                <Text
-                  style={[styles.phaseTag, { color: theme.accentPrimaryLink }]}
-                  numberOfLines={1}
-                  ellipsizeMode="tail"
-                >
-                  Mis ideas
-                </Text>
-                <Text
-                  style={[styles.screenTitle, { color: theme.textPrimary }]}
-                  numberOfLines={1}
-                  ellipsizeMode="tail"
-                >
-                  Notas & Documentos
-                </Text>
-              </View>
-            </View>
-
-            <View style={styles.headerActions}>
-              <Pressable
-                onPress={() => setTemplatesOpen(true)}
-                style={[
-                  styles.spotlightHeaderBtn,
-                  {
-                    backgroundColor: theme.card,
-                    borderColor: theme.glassBorder,
-                  },
-                ]}
-              >
-                <Sparkles size={14} color={theme.accentPrimaryLink} />
-                {isDesktop ? (
-                  <Text
-                    style={[
-                      styles.spotlightHeaderText,
-                      { color: theme.textPrimary },
-                    ]}
-                  >
-                    Plantillas
-                  </Text>
-                ) : null}
-              </Pressable>
-
-              <Pressable
-                onPress={() => setSpotlightOpen(true)}
-                style={[
-                  styles.spotlightHeaderBtn,
-                  {
-                    backgroundColor: theme.card,
-                    borderColor: theme.glassBorder,
-                  },
-                ]}
-              >
-                <Search size={14} color={theme.textSecondary} strokeWidth={2} />
-                {isDesktop ? (
-                  <Text style={[styles.spotlightHeaderText, { color: theme.textSecondary }]}>
-                    Buscar
-                  </Text>
-                ) : null}
-                {Platform.OS === 'web' && isDesktop ? (
-                  <View
-                    style={[
-                      styles.kbdPill,
-                      {
-                        backgroundColor: theme.pillBg,
-                        borderColor: theme.glassBorder,
-                      },
-                    ]}
-                  >
-                    <Text style={[styles.kbdPillText, { color: theme.textMuted }]}>
-                      ⌘K
-                    </Text>
-                  </View>
-                ) : null}
-              </Pressable>
-
-              <Pressable
-                onPress={() => handleCreateRootPage()}
-                style={[styles.newPageBtn, { backgroundColor: theme.accentPrimary }]}
-              >
-                <Plus size={15} color="#FFFFFF" strokeWidth={2.2} />
-                <Text
-                  style={styles.newPageBtnText}
-                  numberOfLines={1}
-                  ellipsizeMode="tail"
-                >
-                  Nueva
-                </Text>
-              </Pressable>
-            </View>
-          </View>
-        ) : null}
-
-        {/* Toast de acciones y recuperación (Deshacer / Rehacer / Nota -> Hoy) */}
+        {/* Toast discreto */}
         {toastState ? (
           <View
             style={[
@@ -907,11 +926,11 @@ export default function NotesWorkspaceScreen() {
             ]}
           >
             {toastState.variant === 'undo' ? (
-              <Undo size={15} color={theme.accentPrimaryLink} strokeWidth={2} />
+              <Undo size={14} color={theme.accentPrimaryLink} strokeWidth={2} />
             ) : toastState.variant === 'pin' ? (
-              <Lock size={15} color={theme.accentPrimaryLink} />
+              <Lock size={14} color={theme.accentPrimaryLink} />
             ) : (
-              <ListCheck size={15} color={theme.accentPrimaryLink} />
+              <ListCheck size={14} color={theme.accentPrimaryLink} />
             )}
             <Text
               style={[styles.toastText, { color: theme.accentPrimaryLink }]}
@@ -922,22 +941,16 @@ export default function NotesWorkspaceScreen() {
             {toastState.actionLabel && toastState.onAction ? (
               <Pressable
                 onPress={toastState.onAction}
-                accessibilityRole="button"
-                accessibilityLabel={toastState.actionLabel}
-                style={({ pressed }) => [
+                style={[
                   styles.toastActionBtn,
                   {
                     backgroundColor: theme.card,
                     borderColor: theme.accentPrimaryBorder,
                   },
-                  pressed && { opacity: 0.78 },
                 ]}
               >
                 <Text
-                  style={[
-                    styles.toastLink,
-                    { color: theme.accentPrimaryLink },
-                  ]}
+                  style={[styles.toastLink, { color: theme.accentPrimaryLink }]}
                 >
                   {toastState.actionLabel}
                 </Text>
@@ -946,85 +959,122 @@ export default function NotesWorkspaceScreen() {
           </View>
         ) : null}
 
-        {/* Cuerpo Principal: Sidebar Desktop + Lienzo */}
+        {/* Layout principal estilo Notion: Sidebar limpio + Lienzo amplio */}
         <View style={styles.splitStage}>
           {showDesktopSidebar ? (
             <View style={styles.sidebarColumn}>
-              <NoteSidebarTree
+              <NotionSidebar
                 pages={pages}
+                recentPages={recentPages}
                 pinnedPages={pinnedPages}
                 tree={tree}
+                upcomingEvents={upcomingEvents}
+                activeView={activeView}
                 activePageId={activePage?.id ?? null}
                 deletedCount={deletedPages.length}
-                onSelectPage={(id) => setActivePageId(id)}
+                onSelectView={(v) => setActiveView(v)}
+                onSelectPage={(id) => openPage(id)}
                 onCreatePage={() => handleCreateRootPage()}
-                onCreateSubpage={handleCreateSubpage}
+                onCreateSubpage={(pid) => handleCreateSubpage(pid)}
                 onOpenSpotlight={() => setSpotlightOpen(true)}
+                onOpenTemplates={() => setTemplatesOpen(true)}
                 onOpenTrash={() => setTrashModalOpen(true)}
               />
             </View>
           ) : null}
 
-          {/* Lienzo de Documento */}
-          <ScrollView
-            style={[styles.canvasScroll, webVerticalScrollStyle]}
-            contentContainerStyle={[
-              styles.canvasContent,
-              !isDesktop && webMobileDockScrollPaddingStyle,
-              focusMode && styles.canvasContentFocus,
+          {/* Área de Contenido Principal */}
+          <View
+            style={[
+              styles.mainPane,
+              {
+                backgroundColor: canvasSurface,
+                borderColor: subtleBorder,
+              },
+              !isDesktop && styles.mainPaneMobile,
             ]}
-            showsVerticalScrollIndicator={false}
-            keyboardShouldPersistTaps="handled"
           >
-            {activePage ? (
-              <LiquidGlassCard style={styles.editorCard} contentStyle={styles.editorContent}>
-                {/* Fila superior: Breadcrumbs + Toolbar de acciones */}
-                <View style={[styles.topMetaRow, { borderBottomColor: theme.divider }]}>
+            {/* Barra superior ultra-slim estilo Notion */}
+            <View
+              style={[
+                styles.slimTopBar,
+                { borderBottomColor: subtleBorder },
+              ]}
+            >
+              <View style={styles.slimTopLeft}>
+                <Pressable
+                  onPress={() =>
+                    isDesktop
+                      ? focusMode
+                        ? setFocusMode(false)
+                        : setSidebarOpenDesktop((prev) => !prev)
+                      : setMobileDrawerOpen(true)
+                  }
+                  accessibilityLabel="Alternar menú lateral"
+                  style={({ pressed }) => [
+                    styles.slimIconBtn,
+                    pressed && { backgroundColor: theme.hoverBg },
+                  ]}
+                >
+                  <PanelLeft
+                    size={16}
+                    color={
+                      showDesktopSidebar
+                        ? theme.textPrimary
+                        : theme.textSecondary
+                    }
+                  />
+                </Pressable>
+
+                {activeView === 'page' && activePage ? (
                   <ScrollView
                     horizontal
                     showsHorizontalScrollIndicator={false}
                     contentContainerStyle={styles.breadcrumbTrail}
                   >
                     <Pressable
-                      onPress={() =>
-                        isDesktop
-                          ? setSidebarOpenDesktop(true)
-                          : setMobileDrawerOpen(true)
-                      }
-                      style={styles.breadcrumbChip}
+                      onPress={() => setActiveView('home')}
+                      style={({ pressed }) => [
+                        styles.breadcrumbItem,
+                        pressed && { backgroundColor: theme.hoverBg },
+                      ]}
                     >
-                      <FolderOpen size={13} color={theme.textMuted} />
-                      <Text style={[styles.breadcrumbText, { color: theme.textMuted }]}>
-                        Workspace
-                      </Text>
+                      <Home size={13} color={theme.textMuted} />
+                      {isDesktop ? (
+                        <Text
+                          style={[
+                            styles.breadcrumbText,
+                            { color: theme.textMuted },
+                          ]}
+                        >
+                          Inicio
+                        </Text>
+                      ) : null}
                     </Pressable>
 
                     {breadcrumbs.map((crumb, idx) => {
                       const isLast = idx === breadcrumbs.length - 1;
-                      const CrumbIcon = resolveNoteIcon(crumb.icon);
-                      const isUntitled = !hasCustomNoteTitle(crumb);
                       return (
                         <React.Fragment key={crumb.id}>
                           <ChevronRight
-                            size={12}
+                            size={11}
                             color={theme.textMuted}
                             strokeWidth={2}
                           />
                           <Pressable
-                            onPress={() => setActivePageId(crumb.id)}
-                            style={[
-                              styles.breadcrumbChip,
-                              isLast && {
-                                backgroundColor: theme.accentPrimarySoft,
-                                borderColor: theme.accentPrimaryBorder,
-                                borderWidth: 1,
-                              },
+                            onPress={() => openPage(crumb.id)}
+                            style={({ pressed }) => [
+                              styles.breadcrumbItem,
+                              pressed && { backgroundColor: theme.hoverBg },
                             ]}
                           >
-                            <CrumbIcon
-                              size={12}
-                              color={
-                                isLast ? theme.accentPrimaryLink : theme.textSecondary
+                            <NotePageIcon
+                              page={crumb}
+                              size={13}
+                              defaultColor={
+                                isLast
+                                  ? theme.textPrimary
+                                  : theme.textSecondary
                               }
                             />
                             <Text
@@ -1032,13 +1082,11 @@ export default function NotesWorkspaceScreen() {
                                 styles.breadcrumbText,
                                 {
                                   color: isLast
-                                    ? theme.accentPrimaryLink
-                                    : isUntitled
-                                      ? theme.textMuted
-                                      : theme.textSecondary,
+                                    ? theme.textPrimary
+                                    : theme.textSecondary,
                                   fontFamily: isLast
-                                    ? fontFamilies.bodyBold
-                                    : fontFamilies.bodyMedium,
+                                    ? fontFamilies.bodySemiBold
+                                    : fontFamilies.bodyRegular,
                                 },
                               ]}
                               numberOfLines={1}
@@ -1050,649 +1098,603 @@ export default function NotesWorkspaceScreen() {
                       );
                     })}
                   </ScrollView>
+                ) : (
+                  <Text
+                    style={[styles.viewHeaderTitle, { color: theme.textPrimary }]}
+                    numberOfLines={1}
+                  >
+                    {activeView === 'home'
+                      ? 'Inicio'
+                      : activeView === 'library'
+                        ? 'Biblioteca'
+                        : 'Próximos eventos'}
+                  </Text>
+                )}
+              </View>
 
-                  {/* Acciones de página */}
-                  <View style={styles.pageActionsRow}>
+              {/* Controles derechos ultra-limpios */}
+              <View style={styles.slimTopRight}>
+                {activeView === 'page' && activePage && !isActivePageLocked ? (
+                  <>
+                    {canUndo ? (
+                      <Pressable
+                        onPress={handleUndo}
+                        accessibilityLabel="Deshacer"
+                        style={({ pressed }) => [
+                          styles.slimIconBtn,
+                          pressed && { backgroundColor: theme.hoverBg },
+                        ]}
+                      >
+                        <Undo size={15} color={theme.textSecondary} strokeWidth={2} />
+                      </Pressable>
+                    ) : null}
+
+                    {canRedo ? (
+                      <Pressable
+                        onPress={handleRedo}
+                        accessibilityLabel="Rehacer"
+                        style={({ pressed }) => [
+                          styles.slimIconBtn,
+                          pressed && { backgroundColor: theme.hoverBg },
+                        ]}
+                      >
+                        <Redo size={15} color={theme.textSecondary} strokeWidth={2} />
+                      </Pressable>
+                    ) : null}
+
+                    <Pressable
+                      onPress={() => togglePinPage(activePage.id)}
+                      accessibilityLabel={
+                        activePage.isPinned
+                          ? 'Quitar de Favoritos'
+                          : 'Añadir a Favoritos'
+                      }
+                      style={({ pressed }) => [
+                        styles.slimIconBtn,
+                        pressed && { backgroundColor: theme.hoverBg },
+                      ]}
+                    >
+                      <Star
+                        size={16}
+                        color={
+                          activePage.isPinned ? '#F59E0B' : theme.textMuted
+                        }
+                      />
+                    </Pressable>
+
+                    {focusMode ? (
+                      <Pressable
+                        onPress={() => setFocusMode(false)}
+                        accessibilityLabel="Salir de modo enfoque"
+                        style={({ pressed }) => [
+                          styles.slimIconBtn,
+                          pressed && { backgroundColor: theme.hoverBg },
+                        ]}
+                      >
+                        <Minimize2
+                          size={15}
+                          color={theme.accentPrimaryLink}
+                          strokeWidth={2}
+                        />
+                      </Pressable>
+                    ) : null}
+
+                    <Pressable
+                      onPress={() => setPageMenuOpen(true)}
+                      accessibilityLabel="Opciones de página"
+                      style={({ pressed }) => [
+                        styles.slimDotsBtn,
+                        pressed && { backgroundColor: theme.hoverBg },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.slimDotsText,
+                          { color: theme.textSecondary },
+                        ]}
+                      >
+                        •••
+                      </Text>
+                    </Pressable>
+                  </>
+                ) : (
+                  <>
+                    <Pressable
+                      onPress={() => setSpotlightOpen(true)}
+                      accessibilityLabel="Buscar notas"
+                      style={({ pressed }) => [
+                        styles.slimIconBtn,
+                        pressed && { backgroundColor: theme.hoverBg },
+                      ]}
+                    >
+                      <Search size={15} color={theme.textSecondary} strokeWidth={2} />
+                    </Pressable>
+                    <Pressable
+                      onPress={() => handleCreateRootPage()}
+                      accessibilityLabel="Nueva página"
+                      style={[
+                        styles.slimNewBtn,
+                        { backgroundColor: theme.accentPrimary },
+                      ]}
+                    >
+                      <Plus size={13} color="#FFFFFF" strokeWidth={2.4} />
+                      <Text style={styles.slimNewBtnText}>Nueva</Text>
+                    </Pressable>
+                  </>
+                )}
+              </View>
+            </View>
+
+            {/* Contenido desplazable de la vista activa */}
+            <ScrollView
+              style={[styles.canvasScroll, webVerticalScrollStyle]}
+              contentContainerStyle={[
+                styles.canvasContent,
+                !isDesktop && webMobileDockScrollPaddingStyle,
+              ]}
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+            >
+              {activeView === 'home' ? (
+                <NoteHomeView
+                  userName={session?.user?.name}
+                  recentPages={recentPages}
+                  pinnedPages={pinnedPages}
+                  upcomingEvents={upcomingEvents}
+                  onSelectPage={(id) => openPage(id)}
+                  onCreatePage={() => handleCreateRootPage()}
+                  onSelectTemplate={handleSelectTemplate}
+                  onOpenLibrary={() => setActiveView('library')}
+                  onOpenAgenda={() => setActiveView('agenda')}
+                  onOpenCalendarTab={() => router.push('/(tabs)/calendar')}
+                />
+              ) : activeView === 'library' ? (
+                <NoteLibraryView
+                  pages={pages}
+                  recentPages={recentPages}
+                  onSelectPage={(id) => openPage(id)}
+                  onCreatePage={() => handleCreateRootPage()}
+                  onTogglePinPage={togglePinPage}
+                  onSelectTemplate={handleSelectTemplate}
+                />
+              ) : activeView === 'agenda' ? (
+                <NoteAgendaView
+                  upcomingEvents={upcomingEvents}
+                  onCreateNoteForEvent={handleCreateNoteForEvent}
+                  onOpenCalendarTab={() => router.push('/(tabs)/calendar')}
+                  onOpenRemindersTab={() => router.push('/(tabs)/reminders')}
+                />
+              ) : activePage ? (
+                <View style={styles.pageDocumentRoot}>
+                  {/* Portada de página estilo Notion */}
+                  {!isActivePageLocked ? (
+                    <NoteCoverHeader
+                      cover={draftMeta.cover}
+                      compact={!isDesktop}
+                      onChangeCover={handleChangeCover}
+                      pickerOpen={coverPickerOpen}
+                      onOpenPicker={() => setCoverPickerOpen(true)}
+                      onClosePicker={() => setCoverPickerOpen(false)}
+                    />
+                  ) : null}
+
+                  <View
+                    style={[
+                      styles.pageInnerColumn,
+                      {
+                        maxWidth: draftMeta.fullWidth ? 1140 : 780,
+                      },
+                    ]}
+                  >
                     {isActivePageLocked ? (
-                      <>
-                        <View
-                          style={[
-                            styles.actionChip,
-                            {
-                              backgroundColor: theme.accentPrimarySoft,
-                              borderColor: theme.accentPrimaryBorder,
-                            },
-                          ]}
-                        >
-                          <Lock size={13} color={theme.accentPrimaryLink} />
-                          <Text
-                            style={[
-                              styles.actionChipText,
-                              { color: theme.accentPrimaryLink },
-                            ]}
-                          >
-                            Protegida
-                          </Text>
-                        </View>
-
-                        <Pressable
-                          onPress={() => setFocusMode((prev) => !prev)}
-                          accessibilityLabel={
-                            focusMode ? 'Salir de modo enfoque' : 'Modo enfoque'
-                          }
-                          style={[
-                            styles.actionIconBtn,
-                            {
-                              backgroundColor: focusMode
-                                ? theme.accentPrimarySoft
-                                : theme.pillBg,
-                              borderColor: focusMode
-                                ? theme.accentPrimaryBorder
-                                : theme.glassBorder,
-                            },
-                          ]}
-                        >
-                          {focusMode ? (
-                            <Minimize2
-                              size={13}
-                              color={theme.accentPrimaryLink}
-                              strokeWidth={2}
-                            />
-                          ) : (
-                            <Maximize2
-                              size={13}
-                              color={theme.textSecondary}
-                              strokeWidth={2}
-                            />
-                          )}
-                        </Pressable>
-                      </>
+                      <NotePinLockView
+                        pageId={activePage.id}
+                        title={getNoteDisplayTitle(activePage)}
+                        iconName={activePage.icon}
+                        keyboardActive={!anyModalOpen}
+                        onUnlock={handleUnlockActivePage}
+                      />
                     ) : (
                       <>
-                        <Pressable
-                          onPress={handleUndo}
-                          disabled={!canUndo}
-                          accessibilityRole="button"
-                          accessibilityLabel="Deshacer último cambio"
-                          style={({ pressed }) => [
-                            styles.actionChip,
-                            {
-                              backgroundColor: canUndo
-                                ? theme.accentPrimarySoft
-                                : theme.pillBg,
-                              borderColor: canUndo
-                                ? theme.accentPrimaryBorder
-                                : theme.glassBorder,
-                              opacity: canUndo ? (pressed ? 0.78 : 1) : 0.45,
-                            },
+                        {/* Controles sutiles sobre el título (estilo Notion: Añadir portada / ícono / propiedad) */}
+                        <View
+                          style={[
+                            styles.notionPageControls,
+                            hasCover && styles.notionPageControlsWithCover,
                           ]}
                         >
-                          <Undo
-                            size={13}
-                            color={canUndo ? theme.accentPrimaryLink : theme.textMuted}
-                            strokeWidth={2}
-                          />
-                          <Text
-                            style={[
-                              styles.actionChipText,
-                              {
-                                color: canUndo
-                                  ? theme.accentPrimaryLink
-                                  : theme.textMuted,
-                              },
-                            ]}
-                          >
-                            Deshacer
-                          </Text>
-                        </Pressable>
-
-                        {canRedo ? (
                           <Pressable
-                            onPress={handleRedo}
-                            accessibilityRole="button"
-                            accessibilityLabel="Rehacer cambio"
-                            style={({ pressed }) => [
-                              styles.actionIconBtn,
-                              {
-                                backgroundColor: theme.pillBg,
-                                borderColor: theme.glassBorder,
-                                opacity: pressed ? 0.78 : 1,
+                            onPress={() => setIconPickerOpen(true)}
+                            accessibilityLabel="Cambiar ícono de página"
+                            style={[
+                              styles.heroIconWrap,
+                              hasCover && {
+                                backgroundColor: canvasSurface,
+                                borderColor: subtleBorder,
+                                borderWidth: 1,
                               },
                             ]}
                           >
-                            <Redo
-                              size={13}
-                              color={theme.textSecondary}
-                              strokeWidth={2}
+                            <NotePageIcon
+                              iconStyle={activeIconStyle}
+                              size={hasCover ? 38 : 34}
+                              defaultColor={theme.accentPrimaryLink}
+                              rounded={10}
                             />
                           </Pressable>
+
+                          <View style={styles.subtleMetaActions}>
+                            {!hasCover ? (
+                              <Pressable
+                                onPress={() => setCoverPickerOpen(true)}
+                                style={({ pressed }) => [
+                                  styles.subtleMetaBtn,
+                                  pressed && { backgroundColor: theme.hoverBg },
+                                ]}
+                              >
+                                <Palette size={12} color={theme.textMuted} />
+                                <Text
+                                  style={[
+                                    styles.subtleMetaBtnText,
+                                    { color: theme.textMuted },
+                                  ]}
+                                >
+                                  Añadir portada
+                                </Text>
+                              </Pressable>
+                            ) : null}
+
+                            <Pressable
+                              onPress={() =>
+                                handleChangeProperties([
+                                  ...(draftMeta.properties ?? []),
+                                  createPageProperty('status'),
+                                ])
+                              }
+                              style={({ pressed }) => [
+                                styles.subtleMetaBtn,
+                                pressed && { backgroundColor: theme.hoverBg },
+                              ]}
+                            >
+                              <Plus size={12} color={theme.textMuted} strokeWidth={2} />
+                              <Text
+                                style={[
+                                  styles.subtleMetaBtnText,
+                                  { color: theme.textMuted },
+                                ]}
+                              >
+                                Propiedad
+                              </Text>
+                            </Pressable>
+
+                            {isDesktop ? (
+                              <Pressable
+                                onPress={() =>
+                                  patchActiveMeta({
+                                    fullWidth: !draftMeta.fullWidth,
+                                  })
+                                }
+                                style={({ pressed }) => [
+                                  styles.subtleMetaBtn,
+                                  pressed && { backgroundColor: theme.hoverBg },
+                                ]}
+                              >
+                                <Maximize2
+                                  size={11}
+                                  color={theme.textMuted}
+                                  strokeWidth={2}
+                                />
+                                <Text
+                                  style={[
+                                    styles.subtleMetaBtnText,
+                                    { color: theme.textMuted },
+                                  ]}
+                                >
+                                  {draftMeta.fullWidth
+                                    ? 'Ancho normal'
+                                    : 'Ancho completo'}
+                                </Text>
+                              </Pressable>
+                            ) : null}
+                          </View>
+                        </View>
+
+                        {/* Título grande estilo Notion */}
+                        <TextInput
+                          ref={titleInputRef}
+                          value={draftTitle}
+                          onChangeText={handleTitleChange}
+                          placeholder={
+                            activePage.parentId
+                              ? 'Nueva Subpágina'
+                              : 'Sin título'
+                          }
+                          placeholderTextColor={notePlaceholderColor}
+                          style={[
+                            styles.pageTitleInput,
+                            { color: headingContrastColor },
+                          ]}
+                        />
+
+                        {/* Propiedades dinámicas de la página */}
+                        <NotePropertiesPanel
+                          properties={draftMeta.properties ?? []}
+                          onChangeProperties={handleChangeProperties}
+                        />
+
+                        {/* Línea discreta de estado */}
+                        <View style={styles.metricsStrip}>
+                          <View style={styles.metricsLeftGroup}>
+                            <Sparkles size={11} color={theme.textMuted} />
+                            <Text
+                              style={[
+                                styles.metricsText,
+                                { color: theme.textMuted },
+                              ]}
+                            >
+                              Guardado
+                            </Text>
+                            <Text style={{ color: theme.textMuted }}>·</Text>
+                            <Hash
+                              size={10}
+                              color={theme.textMuted}
+                              strokeWidth={2}
+                            />
+                            <Text
+                              style={[
+                                styles.metricsText,
+                                { color: theme.textMuted },
+                              ]}
+                            >
+                              {metrics.wordCount} palabras
+                              {metrics.readingMinutes > 0
+                                ? ` · ${metrics.readingMinutes} min`
+                                : ''}
+                            </Text>
+
+                            {checklistStats.total > 0 ? (
+                              <View
+                                style={[
+                                  styles.miniBadge,
+                                  {
+                                    backgroundColor: theme.pillBg,
+                                    borderColor: subtleBorder,
+                                  },
+                                ]}
+                              >
+                                <Text
+                                  style={[
+                                    styles.miniBadgeText,
+                                    { color: theme.textSecondary },
+                                  ]}
+                                >
+                                  ✓ {checklistStats.done}/{checklistStats.total}
+                                </Text>
+                              </View>
+                            ) : null}
+
+                            {isActivePagePinProtected ? (
+                              <Pressable
+                                onPress={() => setRemovePinModalOpen(true)}
+                                style={[
+                                  styles.miniBadge,
+                                  {
+                                    backgroundColor: theme.accentPrimarySoft,
+                                    borderColor: theme.accentPrimaryBorder,
+                                  },
+                                ]}
+                              >
+                                <Unlock
+                                  size={10}
+                                  color={theme.accentPrimaryLink}
+                                />
+                                <Text
+                                  style={[
+                                    styles.miniBadgeText,
+                                    { color: theme.accentPrimaryLink },
+                                  ]}
+                                >
+                                  PIN activo
+                                </Text>
+                              </Pressable>
+                            ) : null}
+                          </View>
+                        </View>
+
+                        {/* Editor por bloques estilo Notion + Bases de datos + Bloques Vivos */}
+                        <NoteBlockEditor
+                          blocks={draftBlocks}
+                          linkedTasksByBlockId={linkedTasksByBlockId}
+                          headingColor={headingContrastColor}
+                          allPages={pages}
+                          currentPageId={activePage.id}
+                          userId={activeUserId}
+                          onChangeBlocks={handleBlocksChange}
+                          onPromoteBlockToTask={handlePromoteBlock}
+                          onOpenLinkedTask={() =>
+                            router.push('/(tabs)/reminders')
+                          }
+                          onNavigateToPage={(pid) => openPage(pid)}
+                          onCreateSubpageInline={handleCreateSubpageInline}
+                          onOpenOrCreateDatabaseRowPage={
+                            handleOpenOrCreateDatabaseRowPage
+                          }
+                          onOpenModuleRoute={(route) => router.push(route)}
+                        />
+
+                        {/* Subpáginas anidadas opcionales al pie */}
+                        {showSubpagesFooter && activeSubpages.length > 0 ? (
+                          <View
+                            style={[
+                              styles.subpagesSection,
+                              { borderTopColor: subtleBorder },
+                            ]}
+                          >
+                            <View style={styles.subpagesHeader}>
+                              <Text
+                                style={[
+                                  styles.subpagesTitle,
+                                  { color: theme.textMuted },
+                                ]}
+                              >
+                                SUBPÁGINAS ({activeSubpages.length})
+                              </Text>
+                              <Pressable
+                                onPress={() =>
+                                  handleCreateSubpage(activePage.id)
+                                }
+                                style={styles.addSubpageLink}
+                              >
+                                <Plus
+                                  size={12}
+                                  color={theme.accentPrimaryLink}
+                                  strokeWidth={2.2}
+                                />
+                                <Text
+                                  style={[
+                                    styles.addSubpageText,
+                                    { color: theme.accentPrimaryLink },
+                                  ]}
+                                >
+                                  Nueva subpágina
+                                </Text>
+                              </Pressable>
+                            </View>
+
+                            <View style={styles.subpagesGrid}>
+                              {activeSubpages.map((child) => {
+                                const nestedCount = getDirectChildren(
+                                  pages,
+                                  child.id
+                                ).length;
+                                const childLocked = isNotePinLocked(child);
+                                const snippet = childLocked
+                                  ? 'Nota protegida con PIN'
+                                  : getNotePreviewText(child);
+                                const childHasTitle = hasCustomNoteTitle(child);
+
+                                return (
+                                  <Pressable
+                                    key={child.id}
+                                    onPress={() => openPage(child.id)}
+                                    style={({ pressed }) => [
+                                      styles.subpageCard,
+                                      {
+                                        width: isDesktop ? '48.6%' : '100%',
+                                        backgroundColor: isDark
+                                          ? '#14171E'
+                                          : '#F9F9F8',
+                                        borderColor: subtleBorder,
+                                        opacity: pressed ? 0.85 : 1,
+                                      },
+                                    ]}
+                                  >
+                                    <NotePageIcon
+                                      page={child}
+                                      size={18}
+                                      defaultColor={theme.textPrimary}
+                                    />
+                                    <View style={styles.subpageBody}>
+                                      <View style={styles.subpageTitleRow}>
+                                        <Text
+                                          style={[
+                                            styles.subpageCardTitle,
+                                            {
+                                              color: childHasTitle
+                                                ? theme.textPrimary
+                                                : theme.textMuted,
+                                            },
+                                          ]}
+                                          numberOfLines={1}
+                                        >
+                                          {getNoteDisplayTitle(child)}
+                                        </Text>
+                                        {childLocked ? (
+                                          <Lock
+                                            size={11}
+                                            color={theme.textMuted}
+                                          />
+                                        ) : null}
+                                      </View>
+                                      <Text
+                                        style={[
+                                          styles.subpageCardMeta,
+                                          { color: theme.textMuted },
+                                        ]}
+                                        numberOfLines={1}
+                                      >
+                                        {nestedCount > 0
+                                          ? `${nestedCount} subpágina${nestedCount === 1 ? '' : 's'} · `
+                                          : ''}
+                                        {snippet || 'Sin contenido aún'}
+                                      </Text>
+                                    </View>
+                                    <ChevronRight
+                                      size={13}
+                                      color={theme.textMuted}
+                                      strokeWidth={2}
+                                    />
+                                  </Pressable>
+                                );
+                              })}
+                            </View>
+                          </View>
                         ) : null}
-
-                        <Pressable
-                          onPress={() => handleCreateSubpage(activePage.id)}
-                          accessibilityLabel="Crear subpágina"
-                          style={[
-                            styles.actionChip,
-                            {
-                              backgroundColor: theme.pillBg,
-                              borderColor: theme.glassBorder,
-                            },
-                          ]}
-                        >
-                          <DocumentAdd size={13} color={theme.accentPrimaryLink} />
-                          {isDesktop ? (
-                            <Text style={[styles.actionChipText, { color: theme.textPrimary }]}>
-                              Subpágina
-                            </Text>
-                          ) : null}
-                        </Pressable>
-
-                        <Pressable
-                          onPress={() => togglePinPage(activePage.id)}
-                          accessibilityLabel={
-                            activePage.isPinned ? 'Desfijar página' : 'Fijar página'
-                          }
-                          style={[
-                            styles.actionChip,
-                            {
-                              backgroundColor: activePage.isPinned
-                                ? theme.accentPrimarySoft
-                                : theme.pillBg,
-                              borderColor: activePage.isPinned
-                                ? theme.accentPrimaryBorder
-                                : theme.glassBorder,
-                            },
-                          ]}
-                        >
-                          <Pin
-                            size={13}
-                            color={
-                              activePage.isPinned
-                                ? theme.accentPrimaryLink
-                                : theme.textSecondary
-                            }
-                          />
-                          {isDesktop ? (
-                            <Text
-                              style={[
-                                styles.actionChipText,
-                                {
-                                  color: activePage.isPinned
-                                    ? theme.accentPrimaryLink
-                                    : theme.textSecondary,
-                                },
-                              ]}
-                            >
-                              {activePage.isPinned ? 'Fijada' : 'Fijar'}
-                            </Text>
-                          ) : null}
-                        </Pressable>
-
-                        <Pressable
-                          onPress={
-                            isActivePagePinProtected
-                              ? handleLockActivePageNow
-                              : handleEnablePinLock
-                          }
-                          accessibilityRole="button"
-                          accessibilityLabel={
-                            isActivePagePinProtected
-                              ? 'Bloquear nota con PIN ahora'
-                              : 'Proteger nota con PIN'
-                          }
-                          style={({ pressed }) => [
-                            styles.actionChip,
-                            {
-                              backgroundColor: isActivePagePinProtected
-                                ? theme.accentPrimarySoft
-                                : theme.pillBg,
-                              borderColor: isActivePagePinProtected
-                                ? theme.accentPrimaryBorder
-                                : theme.glassBorder,
-                              opacity: pressed ? 0.78 : 1,
-                            },
-                          ]}
-                        >
-                          <Lock
-                            size={13}
-                            color={
-                              isActivePagePinProtected
-                                ? theme.accentPrimaryLink
-                                : theme.textSecondary
-                            }
-                          />
-                          {isDesktop ? (
-                            <Text
-                              style={[
-                                styles.actionChipText,
-                                {
-                                  color: isActivePagePinProtected
-                                    ? theme.accentPrimaryLink
-                                    : theme.textSecondary,
-                                },
-                              ]}
-                            >
-                              {isActivePagePinProtected ? 'Bloquear' : 'PIN'}
-                            </Text>
-                          ) : null}
-                        </Pressable>
-
-                        <Pressable
-                          onPress={() => void handleCopyFullMarkdown()}
-                          accessibilityLabel="Copiar Markdown"
-                          style={[
-                            styles.actionIconBtn,
-                            {
-                              backgroundColor: copiedMarkdown
-                                ? theme.successSoft
-                                : theme.pillBg,
-                              borderColor: theme.glassBorder,
-                            },
-                          ]}
-                        >
-                          {copiedMarkdown ? (
-                            <Check size={13} color={theme.success} strokeWidth={2.2} />
-                          ) : (
-                            <Copy size={13} color={theme.textSecondary} />
-                          )}
-                        </Pressable>
-
-                        <Pressable
-                          onPress={() => setMoveModalOpen(true)}
-                          accessibilityLabel="Mover página"
-                          style={[
-                            styles.actionIconBtn,
-                            {
-                              backgroundColor: theme.pillBg,
-                              borderColor: theme.glassBorder,
-                            },
-                          ]}
-                        >
-                          <MoveRight size={13} color={theme.textSecondary} strokeWidth={2} />
-                        </Pressable>
-
-                        <Pressable
-                          onPress={() => duplicatePage(activePage.id)}
-                          accessibilityLabel="Duplicar página"
-                          style={[
-                            styles.actionIconBtn,
-                            {
-                              backgroundColor: theme.pillBg,
-                              borderColor: theme.glassBorder,
-                            },
-                          ]}
-                        >
-                          <DocumentAdd size={13} color={theme.textSecondary} />
-                        </Pressable>
-
-                        <Pressable
-                          onPress={() => setFocusMode((prev) => !prev)}
-                          accessibilityLabel={
-                            focusMode ? 'Salir de modo enfoque' : 'Modo enfoque'
-                          }
-                          style={[
-                            styles.actionIconBtn,
-                            {
-                              backgroundColor: focusMode
-                                ? theme.accentPrimarySoft
-                                : theme.pillBg,
-                              borderColor: focusMode
-                                ? theme.accentPrimaryBorder
-                                : theme.glassBorder,
-                            },
-                          ]}
-                        >
-                          {focusMode ? (
-                            <Minimize2
-                              size={13}
-                              color={theme.accentPrimaryLink}
-                              strokeWidth={2}
-                            />
-                          ) : (
-                            <Maximize2
-                              size={13}
-                              color={theme.textSecondary}
-                              strokeWidth={2}
-                            />
-                          )}
-                        </Pressable>
-
-                        <Pressable
-                          onPress={handleDeleteActivePage}
-                          accessibilityLabel="Mover a papelera"
-                          style={[
-                            styles.actionIconBtn,
-                            {
-                              backgroundColor: theme.dangerSoft,
-                              borderColor: theme.accentPrimaryBorder,
-                            },
-                          ]}
-                        >
-                          <Trash2 size={13} color={theme.danger} />
-                        </Pressable>
                       </>
                     )}
                   </View>
                 </View>
-
-                {isActivePageLocked ? (
-                  <NotePinLockView
-                    pageId={activePage.id}
-                    title={getNoteDisplayTitle(activePage)}
-                    iconName={activePage.icon}
-                    keyboardActive={!anyModalOpen}
-                    onUnlock={handleUnlockActivePage}
-                  />
-                ) : (
-                  <>
-                    {/* Cabecera del documento: Icono seleccionable + Título alto contraste */}
-                    <View style={styles.docHeaderRow}>
-                      <Pressable
-                        onPress={() => setIconPickerOpen(true)}
-                        accessibilityLabel="Cambiar icono de página"
-                        style={[
-                          styles.docIconBtn,
-                          {
-                            backgroundColor: notesPalette.background,
-                            borderColor: notesPalette.border,
-                          },
-                        ]}
-                      >
-                        <ActiveIconComp size={22} color={theme.accentPrimaryLink} />
-                      </Pressable>
-
-                      <TextInput
-                        ref={titleInputRef}
-                        value={draftTitle}
-                        onChangeText={handleTitleChange}
-                        placeholder={
-                          activePage.parentId ? 'Nueva Subpágina' : 'Título de la página...'
-                        }
-                        placeholderTextColor={notePlaceholderColor}
-                        style={[
-                          styles.pageTitleInput,
-                          { color: headingContrastColor },
-                        ]}
-                      />
-                    </View>
-
-                    {/* Barra de estado discreta (Autoguardado + PIN + progreso checklists + lectura) */}
-                    <View style={styles.metricsStrip}>
-                      <View style={styles.metricsLeftGroup}>
-                        <View
-                          style={[
-                            styles.statusChip,
-                            { backgroundColor: theme.accentPrimarySoft },
-                          ]}
-                        >
-                          <Sparkles size={11} color={theme.accentPrimaryLink} />
-                          <Text
-                            style={[
-                              styles.statusChipText,
-                              { color: theme.accentPrimaryLink },
-                            ]}
-                          >
-                            Guardado en la nube
-                          </Text>
-                        </View>
-
-                        {isActivePagePinProtected ? (
-                          <Pressable
-                            onPress={() => setRemovePinModalOpen(true)}
-                            accessibilityRole="button"
-                            accessibilityLabel="Desactivar PIN de esta nota"
-                            style={({ pressed }) => [
-                              styles.pinActiveChip,
-                              {
-                                backgroundColor: theme.pillBg,
-                                borderColor: theme.accentPrimaryBorder,
-                                opacity: pressed ? 0.78 : 1,
-                              },
-                            ]}
-                          >
-                            <Unlock size={11} color={theme.accentPrimaryLink} />
-                            <Text
-                              style={[
-                                styles.pinActiveChipText,
-                                { color: theme.textSecondary },
-                              ]}
-                            >
-                              PIN activo ·{' '}
-                              <Text style={{ color: theme.accentPrimaryLink, fontWeight: '700' }}>
-                                Quitar
-                              </Text>
-                            </Text>
-                          </Pressable>
-                        ) : null}
-
-                        {checklistStats.total > 0 ? (
-                          <View
-                            style={[
-                              styles.checklistBadge,
-                              {
-                                backgroundColor: theme.pillBg,
-                                borderColor: theme.glassBorder,
-                              },
-                            ]}
-                          >
-                            <Text
-                              style={[
-                                styles.checklistBadgeText,
-                                { color: theme.textSecondary },
-                              ]}
-                            >
-                              {checklistStats.done}/{checklistStats.total} checklist
-                            </Text>
-                          </View>
-                        ) : null}
-                      </View>
-
-                      <View style={styles.metricsRight}>
-                        <Hash size={11} color={theme.textMuted} strokeWidth={2} />
-                        <Text style={[styles.metricsText, { color: theme.textMuted }]}>
-                          {metrics.wordCount} palabras
-                          {metrics.readingMinutes > 0
-                            ? ` · ${metrics.readingMinutes} min lectura`
-                            : ''}
-                        </Text>
-                      </View>
-                    </View>
-
-                    {/* Editor Híbrido: Bloques ligeros + Atajos Markdown + Nota -> Hoy */}
-                    <NoteBlockEditor
-                      blocks={draftBlocks}
-                      linkedTasksByBlockId={linkedTasksByBlockId}
-                      headingColor={headingContrastColor}
-                      onChangeBlocks={handleBlocksChange}
-                      onPromoteBlockToTask={handlePromoteBlock}
-                      onOpenLinkedTask={() => router.push('/(tabs)/reminders')}
-                    />
-
-                    {/* Subpáginas Anidadas (Estilo Notion) */}
-                    <View style={[styles.subpagesSection, { borderTopColor: theme.divider }]}>
-                      <View style={styles.subpagesHeader}>
-                        <Text style={[styles.subpagesTitle, { color: theme.textSecondary }]}>
-                          SUBPÁGINAS ANIDADAS ({activeSubpages.length})
-                        </Text>
-                        <Pressable
-                          onPress={() => handleCreateSubpage(activePage.id)}
-                          style={[
-                            styles.addSubpagePill,
-                            {
-                              backgroundColor: theme.accentPrimarySoft,
-                              borderColor: theme.accentPrimaryBorder,
-                            },
-                          ]}
-                        >
-                          <Plus size={12} color={theme.accentPrimaryLink} strokeWidth={2.2} />
-                          <Text
-                            style={[
-                              styles.addSubpageText,
-                              { color: theme.accentPrimaryLink },
-                            ]}
-                            numberOfLines={1}
-                            ellipsizeMode="tail"
-                          >
-                            Añadir subpágina
-                          </Text>
-                        </Pressable>
-                      </View>
-
-                      {activeSubpages.length > 0 ? (
-                        <View style={styles.subpagesGrid}>
-                          {activeSubpages.map((child) => {
-                            const ChildIcon = resolveNoteIcon(child.icon);
-                            const nestedCount = getDirectChildren(pages, child.id).length;
-                            const childLocked = isNotePinLocked(child);
-                            const snippet = childLocked
-                              ? 'Nota protegida con PIN'
-                              : getNotePreviewText(child);
-                            const childHasTitle = hasCustomNoteTitle(child);
-
-                            return (
-                              <Pressable
-                                key={child.id}
-                                onPress={() => setActivePageId(child.id)}
-                                style={({ pressed }) => [
-                                  styles.subpageCard,
-                                  {
-                                    width: isDesktop ? '48.4%' : '100%',
-                                    backgroundColor: theme.cardElevated,
-                                    borderColor: theme.glassBorder,
-                                    opacity: pressed ? 0.85 : 1,
-                                  },
-                                ]}
-                              >
-                                <View
-                                  style={[
-                                    styles.subpageIconBox,
-                                    { backgroundColor: theme.pillBg },
-                                  ]}
-                                >
-                                  <ChildIcon size={16} color={theme.accentPrimaryLink} />
-                                </View>
-                                <View style={styles.subpageBody}>
-                                  <View style={styles.subpageTitleRow}>
-                                    <Text
-                                      style={[
-                                        styles.subpageCardTitle,
-                                        {
-                                          color: childHasTitle
-                                            ? theme.textPrimary
-                                            : theme.textMuted,
-                                          fontWeight: childHasTitle ? '700' : '500',
-                                        },
-                                      ]}
-                                      numberOfLines={1}
-                                    >
-                                      {getNoteDisplayTitle(child)}
-                                    </Text>
-                                    {childLocked ? (
-                                      <Lock size={12} color={theme.accentPrimaryLink} />
-                                    ) : null}
-                                  </View>
-                                  <Text
-                                    style={[
-                                      styles.subpageCardMeta,
-                                      { color: theme.textMuted },
-                                    ]}
-                                    numberOfLines={1}
-                                  >
-                                    {nestedCount > 0
-                                      ? `${nestedCount} subpágina${nestedCount === 1 ? '' : 's'} · `
-                                      : ''}
-                                    {snippet || 'Página vacía'}
-                                  </Text>
-                                </View>
-                                <ChevronRight
-                                  size={14}
-                                  color={theme.textMuted}
-                                  strokeWidth={2}
-                                />
-                              </Pressable>
-                            );
-                          })}
-                        </View>
-                      ) : (
-                        <Text style={[styles.subpagesEmpty, { color: theme.textMuted }]}>
-                          Sin subpáginas todavía. Anida documentos dentro de esta página para organizar ideas o especificaciones.
-                        </Text>
-                      )}
-                    </View>
-                  </>
-                )}
-              </LiquidGlassCard>
-            ) : (
-              <LiquidGlassCard style={styles.editorCard} contentStyle={styles.emptyState}>
-                <FileText size={32} color={theme.accentPrimaryLink} />
-                <Text style={[styles.emptyTitle, { color: theme.textPrimary }]}>
-                  No hay notas activas
-                </Text>
-                <Text style={[styles.emptySubtitle, { color: theme.textMuted }]}>
-                  Crea una página nueva, usa una plantilla de 1 toque o recupera desde la papelera.
-                </Text>
-                <View style={styles.emptyActions}>
-                  <Pressable
-                    onPress={() => handleCreateRootPage()}
-                    style={[
-                      styles.newPageBtn,
-                      { backgroundColor: theme.accentPrimary },
-                    ]}
+              ) : (
+                <View style={styles.emptyWorkspace}>
+                  <Sparkles size={28} color={theme.accentPrimaryLink} />
+                  <Text
+                    style={[styles.emptyTitle, { color: theme.textPrimary }]}
                   >
-                    <Plus size={15} color="#FFFFFF" strokeWidth={2.2} />
-                    <Text
-                      style={styles.newPageBtnText}
-                      numberOfLines={1}
-                      ellipsizeMode="tail"
-                    >
-                      Crear página
-                    </Text>
-                  </Pressable>
-                  <Pressable
-                    onPress={() => setTemplatesOpen(true)}
-                    style={[
-                      styles.actionChip,
-                      {
-                        backgroundColor: theme.accentPrimarySoft,
-                        borderColor: theme.accentPrimaryBorder,
-                      },
-                    ]}
-                  >
-                    <Sparkles size={13} color={theme.accentPrimaryLink} />
-                    <Text
+                    Tu Workspace está listo
+                  </Text>
+                  <Text style={[styles.emptySub, { color: theme.textMuted }]}>
+                    Crea una página nueva o elige una plantilla estilo Notion.
+                  </Text>
+                  <View style={styles.emptyActions}>
+                    <Pressable
+                      onPress={() => handleCreateRootPage()}
                       style={[
-                        styles.actionChipText,
-                        { color: theme.accentPrimaryLink },
+                        styles.emptyPrimaryBtn,
+                        { backgroundColor: theme.accentPrimary },
                       ]}
                     >
-                      Plantillas
-                    </Text>
-                  </Pressable>
-                  {deletedPages.length > 0 ? (
+                      <Plus size={15} color="#FFFFFF" strokeWidth={2.2} />
+                      <Text style={styles.emptyPrimaryText}>Nueva página</Text>
+                    </Pressable>
                     <Pressable
-                      onPress={() => setTrashModalOpen(true)}
+                      onPress={() => setTemplatesOpen(true)}
                       style={[
-                        styles.actionChip,
+                        styles.emptySecondaryBtn,
                         {
-                          backgroundColor: theme.pillBg,
-                          borderColor: theme.glassBorder,
+                          backgroundColor: theme.cardElevated,
+                          borderColor: subtleBorder,
                         },
                       ]}
                     >
-                      <Trash2 size={13} color={theme.textSecondary} />
-                      <Text style={[styles.actionChipText, { color: theme.textPrimary }]}>
-                        Papelera ({deletedPages.length})
+                      <Sparkles size={14} color={theme.accentPrimaryLink} />
+                      <Text
+                        style={[
+                          styles.emptySecondaryText,
+                          { color: theme.textPrimary },
+                        ]}
+                      >
+                        Plantillas
                       </Text>
                     </Pressable>
-                  ) : null}
+                  </View>
                 </View>
-              </LiquidGlassCard>
-            )}
-          </ScrollView>
+              )}
+            </ScrollView>
+          </View>
         </View>
       </View>
 
-      {/* Drawer lateral en Móvil */}
+      {/* Drawer Móvil del Sidebar Notion */}
       <Modal
         visible={mobileDrawerOpen}
         transparent
@@ -1706,77 +1708,133 @@ export default function NotesWorkspaceScreen() {
           <Pressable
             style={[
               styles.drawerPanel,
-              { backgroundColor: theme.canvas },
-              webOnlyStyle({
-                paddingTop: 'max(20px, env(safe-area-inset-top, 0px))',
-                paddingBottom: 'max(20px, env(safe-area-inset-bottom, 0px))',
-                paddingLeft: 'max(16px, env(safe-area-inset-left, 0px))',
-              }),
+              {
+                backgroundColor: theme.canvas,
+                borderRightColor: subtleBorder,
+              },
+              Platform.OS === 'web'
+                ? webOnlyStyle({
+                    paddingTop: 'max(14px, env(safe-area-inset-top, 0px))',
+                    paddingBottom:
+                      'max(14px, env(safe-area-inset-bottom, 0px))',
+                    paddingLeft: 'max(10px, env(safe-area-inset-left, 0px))',
+                  })
+                : undefined,
             ]}
             onPress={(e) => e.stopPropagation()}
           >
-            <View style={styles.drawerTop}>
+            <View style={styles.drawerTopBar}>
               <Text style={[styles.drawerTitle, { color: theme.textPrimary }]}>
-                Páginas del Workspace
+                Organiza · Notas
               </Text>
-              <Pressable onPress={() => setMobileDrawerOpen(false)} hitSlop={8}>
+              <Pressable
+                onPress={() => setMobileDrawerOpen(false)}
+                hitSlop={8}
+              >
                 <X size={18} color={theme.textSecondary} strokeWidth={2} />
               </Pressable>
             </View>
-            <NoteSidebarTree
+            <NotionSidebar
               pages={pages}
+              recentPages={recentPages}
               pinnedPages={pinnedPages}
               tree={tree}
+              upcomingEvents={upcomingEvents}
+              activeView={activeView}
               activePageId={activePage?.id ?? null}
               deletedCount={deletedPages.length}
-              compactHeader
+              onSelectView={(v) => {
+                setActiveView(v);
+                setMobileDrawerOpen(false);
+              }}
               onSelectPage={(id) => {
-                setActivePageId(id);
+                openPage(id);
                 setMobileDrawerOpen(false);
               }}
               onCreatePage={() => handleCreateRootPage()}
-              onCreateSubpage={handleCreateSubpage}
+              onCreateSubpage={(pid) => handleCreateSubpage(pid)}
               onOpenSpotlight={() => {
                 setMobileDrawerOpen(false);
                 setSpotlightOpen(true);
+              }}
+              onOpenTemplates={() => {
+                setMobileDrawerOpen(false);
+                setTemplatesOpen(true);
               }}
               onOpenTrash={() => {
                 setMobileDrawerOpen(false);
                 setTrashModalOpen(true);
               }}
+              compactHeader
             />
           </Pressable>
         </Pressable>
       </Modal>
 
-      {/* Búsqueda Instantánea Spotlight (FTS5 / Web Index) */}
+      {/* Modales del Workspace */}
       <NoteSpotlightModal
         visible={spotlightOpen}
         allPages={pages}
         searchPages={searchPages}
-        onSelectPage={(id) => setActivePageId(id)}
+        onSelectPage={(id) => openPage(id)}
         onCreateFromQuery={(title) => handleCreateRootPage(title)}
         onClose={() => setSpotlightOpen(false)}
       />
 
-      {/* Plantillas de 1 Toque */}
       <NoteTemplatesModal
         visible={templatesOpen}
         onSelectTemplate={handleSelectTemplate}
         onClose={() => setTemplatesOpen(false)}
       />
 
-      {/* Selector de Icono Solar */}
-      {activePage ? (
-        <NoteIconPickerModal
-          visible={iconPickerOpen}
-          currentIcon={activePage.icon}
-          onSelectIcon={(icon) => updatePage(activePage.id, { icon })}
-          onClose={() => setIconPickerOpen(false)}
-        />
-      ) : null}
+      <NoteIconPickerModal
+        visible={iconPickerOpen}
+        currentIcon={activePage?.icon ?? 'FileText'}
+        currentIconStyle={activeIconStyle}
+        onSelectIcon={(iconName) => {
+          if (activePage) {
+            updatePage(activePage.id, { icon: iconName });
+          }
+        }}
+        onSelectIconStyle={handleSelectIconStyle}
+        onClose={() => setIconPickerOpen(false)}
+      />
 
-      {/* Mover página a otro padre / raíz */}
+      <NotePageMenuModal
+        visible={pageMenuOpen}
+        page={activePage}
+        fullWidth={Boolean(draftMeta.fullWidth)}
+        focusMode={focusMode}
+        hasCover={hasCover}
+        isPinProtected={isActivePagePinProtected}
+        showSubpagesFooter={showSubpagesFooter}
+        copiedMarkdown={copiedMarkdown}
+        onToggleFullWidth={() =>
+          patchActiveMeta({ fullWidth: !draftMeta.fullWidth })
+        }
+        onToggleFocusMode={() => setFocusMode((prev) => !prev)}
+        onOpenCoverPicker={() => setCoverPickerOpen(true)}
+        onOpenIconPicker={() => setIconPickerOpen(true)}
+        onTogglePinFavorite={() => activePage && togglePinPage(activePage.id)}
+        onTogglePinLock={
+          isActivePagePinProtected
+            ? handleLockActivePageNow
+            : handleEnablePinLock
+        }
+        onOpenRemovePin={() => setRemovePinModalOpen(true)}
+        onCreateSubpage={() =>
+          activePage && handleCreateSubpage(activePage.id)
+        }
+        onOpenMove={() => setMoveModalOpen(true)}
+        onDuplicate={() => activePage && duplicatePage(activePage.id)}
+        onCopyMarkdown={() => void handleCopyFullMarkdown()}
+        onToggleSubpagesFooter={() =>
+          patchActiveMeta({ showSubpagesFooter: !showSubpagesFooter })
+        }
+        onDelete={handleDeleteActivePage}
+        onClose={() => setPageMenuOpen(false)}
+      />
+
       <NoteMoveModal
         visible={moveModalOpen}
         page={activePage}
@@ -1787,23 +1845,20 @@ export default function NotesWorkspaceScreen() {
         onClose={() => setMoveModalOpen(false)}
       />
 
-      {/* Papelera de notas (Soft Delete / Restaurar) */}
       <NoteTrashModal
         visible={trashModalOpen}
         deletedPages={deletedPages}
-        onRestore={(id) => restorePage(id)}
+        onRestore={(id) => {
+          restorePage(id);
+          setTrashModalOpen(false);
+        }}
         onClose={() => setTrashModalOpen(false)}
       />
 
-      {/* Confirmación de PIN para desactivar protección en una nota */}
       <NotePinModal
         visible={removePinModalOpen}
-        title="Quitar PIN de esta nota"
-        subtitle={
-          activePage
-            ? `Confirma tu PIN de 4 dígitos para quitar la protección de "${getNoteDisplayTitle(activePage)}".`
-            : 'Confirma tu PIN de 4 dígitos.'
-        }
+        title="Quitar protección por PIN"
+        subtitle="Ingresa el PIN de 4 dígitos para desactivar el bloqueo en esta nota."
         onVerified={handleConfirmRemovePin}
         onClose={() => setRemovePinModalOpen(false)}
       />
@@ -1814,364 +1869,264 @@ export default function NotesWorkspaceScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    overflow: 'hidden',
   },
   workspaceRoot: {
     flex: 1,
-    width: '100%',
-    maxWidth: 1220,
-    alignSelf: 'center',
-    paddingHorizontal: spacing.lg,
-    paddingTop: spacing.md,
-    gap: spacing.md,
-  },
-  headerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-  },
-  headerLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    flex: 1,
-    minWidth: 0,
-  },
-  headerIconBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: radii.squircle,
-    borderCurve: 'continuous',
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-  },
-  headerTitleCol: {
-    flexShrink: 1,
-    minWidth: 0,
-  },
-  phaseTag: {
-    fontSize: 10,
-    ...typography.eyebrow,
-  },
-  screenTitle: {
-    fontSize: 23,
-    ...typography.screenTitle,
-  },
-  headerActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-    flexShrink: 0,
-  },
-  spotlightHeaderBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-    paddingHorizontal: 11,
-    paddingVertical: 8,
-    borderRadius: radii.pill,
-    borderWidth: 1,
-    minWidth: 0,
-    maxWidth: '100%',
-    overflow: 'hidden',
-  },
-  spotlightHeaderText: {
-    fontSize: 12,
-    flexShrink: 1,
-    minWidth: 0,
-    ...typography.bodySemiBold,
-  },
-  kbdPill: {
-    paddingHorizontal: 5,
-    paddingVertical: 1,
-    borderRadius: 5,
-    borderWidth: 1,
-    flexShrink: 0,
-  },
-  kbdPillText: {
-    fontSize: 10,
-    fontWeight: '700',
-  },
-  newPageBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 13,
-    paddingVertical: 8,
-    borderRadius: radii.pill,
-    minWidth: 0,
-    maxWidth: '100%',
-    overflow: 'hidden',
-    flexShrink: 0,
-  },
-  newPageBtnText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#FFFFFF',
-    flexShrink: 1,
-    minWidth: 0,
+    paddingHorizontal: spacing.sm,
+    paddingTop: spacing.xs,
+    paddingBottom: spacing.xs,
+    gap: 8,
   },
   toastBanner: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
     paddingHorizontal: 12,
-    paddingVertical: 9,
-    borderRadius: radii.md,
+    paddingVertical: 8,
+    borderRadius: 10,
     borderWidth: 1,
   },
   toastText: {
     flex: 1,
-    minWidth: 0,
-    fontSize: 12,
-    fontWeight: '700',
+    fontSize: 12.5,
+    fontWeight: '600',
   },
   toastActionBtn: {
-    paddingHorizontal: 10,
+    paddingHorizontal: 9,
     paddingVertical: 4,
     borderRadius: radii.pill,
     borderWidth: 1,
-    flexShrink: 0,
   },
   toastLink: {
-    fontSize: 12,
+    fontSize: 11.5,
     fontWeight: '700',
   },
   splitStage: {
     flex: 1,
-    minWidth: 0,
     flexDirection: 'row',
-    gap: spacing.md,
+    gap: 10,
+    minHeight: 0,
   },
   sidebarColumn: {
-    width: 278,
-    paddingBottom: 96,
+    width: 266,
+    flexShrink: 0,
   },
-  canvasScroll: {
+  mainPane: {
     flex: 1,
     minWidth: 0,
-  },
-  canvasContent: {
-    paddingBottom: 120,
-  },
-  canvasContentFocus: {
-    maxWidth: 820,
-    width: '100%',
-    alignSelf: 'center',
-    paddingTop: spacing.sm,
-  },
-  editorCard: {
     borderRadius: radii.xl,
+    borderWidth: 1,
+    overflow: 'hidden',
   },
-  editorContent: {
-    gap: spacing.md,
+  mainPaneMobile: {
+    borderRadius: 16,
   },
-  topMetaRow: {
-    width: '100%',
+  slimTopBar: {
+    height: 46,
     flexDirection: 'row',
-    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: spacing.sm,
-    paddingBottom: spacing.sm,
+    paddingHorizontal: 10,
     borderBottomWidth: 1,
+    gap: 8,
+  },
+  slimTopLeft: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  slimTopRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    flexShrink: 0,
+  },
+  slimIconBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  slimDotsBtn: {
+    height: 32,
+    paddingHorizontal: 9,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  slimDotsText: {
+    fontSize: 12,
+    letterSpacing: 1.4,
+    fontWeight: '700',
+  },
+  slimNewBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: radii.pill,
+  },
+  slimNewBtnText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  viewHeaderTitle: {
+    fontSize: 14,
+    fontWeight: '600',
   },
   breadcrumbTrail: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    paddingVertical: 2,
+    gap: 3,
+    paddingRight: 8,
   },
-  breadcrumbChip: {
+  breadcrumbItem: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    paddingHorizontal: 8,
+    paddingHorizontal: 6,
     paddingVertical: 4,
-    borderRadius: radii.pill,
+    borderRadius: 7,
     maxWidth: 180,
   },
   breadcrumbText: {
-    fontSize: 12,
-    ...typography.bodyMedium,
+    fontSize: 12.5,
+    flexShrink: 1,
   },
-  pageActionsRow: {
+  canvasScroll: {
+    flex: 1,
+  },
+  canvasContent: {
+    flexGrow: 1,
+    paddingBottom: 96,
+  },
+  pageDocumentRoot: {
+    width: '100%',
+    flex: 1,
+  },
+  pageInnerColumn: {
+    width: '100%',
+    alignSelf: 'center',
+    paddingHorizontal: Platform.OS === 'web' ? 28 : 18,
+    paddingTop: 18,
+    paddingBottom: 40,
+    gap: 12,
+  },
+  notionPageControls: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 10,
+  },
+  notionPageControlsWithCover: {
+    marginTop: -46,
+  },
+  heroIconWrap: {
+    width: 60,
+    height: 60,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  subtleMetaActions: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    maxWidth: '100%',
     alignItems: 'center',
-    gap: 6,
+    gap: 4,
   },
-  actionChip: {
+  subtleMetaBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: radii.pill,
-    borderWidth: 1,
-    minWidth: 0,
-    maxWidth: '100%',
-    overflow: 'hidden',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4.5,
+    borderRadius: 7,
   },
-  actionChipText: {
-    fontSize: 11,
-    flexShrink: 1,
-    minWidth: 0,
-    ...typography.bodySemiBold,
-  },
-  actionIconBtn: {
-    width: 28,
-    height: 28,
-    borderRadius: radii.pill,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-  },
-  docHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  docIconBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: radii.squircle,
-    borderCurve: 'continuous',
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
+  subtleMetaBtnText: {
+    fontSize: 12,
+    fontWeight: '500',
   },
   pageTitleInput: {
-    flex: 1,
-    minWidth: 0,
-    fontSize: 24,
-    paddingVertical: 4,
-    ...typography.docTitle,
+    fontSize: 34,
+    lineHeight: 42,
+    letterSpacing: -0.7,
+    paddingVertical: 2,
+    fontFamily: fontFamilies.displayBold,
   },
   metricsStrip: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: spacing.sm,
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 4,
   },
   metricsLeftGroup: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     alignItems: 'center',
+    flexWrap: 'wrap',
     gap: 6,
   },
-  statusChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: radii.pill,
-  },
-  statusChipText: {
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  pinActiveChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: radii.pill,
-    borderWidth: 1,
-  },
-  pinActiveChipText: {
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  checklistBadge: {
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: radii.pill,
-    borderWidth: 1,
-  },
-  checklistBadgeText: {
-    fontSize: 11,
-    fontWeight: '600',
-    fontVariant: ['tabular-nums'],
-  },
-  metricsRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-  },
   metricsText: {
-    fontSize: 11,
-    fontVariant: ['tabular-nums'],
-    ...typography.caption,
+    fontSize: 11.5,
+  },
+  miniBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 7,
+    paddingVertical: 2.5,
+    borderRadius: radii.pill,
+    borderWidth: 1,
+  },
+  miniBadgeText: {
+    fontSize: 10.5,
+    fontWeight: '600',
   },
   subpagesSection: {
+    marginTop: 22,
+    paddingTop: 16,
     borderTopWidth: 1,
-    paddingTop: spacing.md,
-    gap: spacing.sm,
+    gap: 10,
   },
   subpagesHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: spacing.sm,
   },
   subpagesTitle: {
     fontSize: 11,
-    flexShrink: 1,
-    minWidth: 0,
-    ...typography.eyebrow,
+    fontWeight: '700',
+    letterSpacing: 0.7,
   },
-  addSubpagePill: {
+  addSubpageLink: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: radii.pill,
-    borderWidth: 1,
-    flexShrink: 0,
-    minWidth: 0,
-    maxWidth: '100%',
-    overflow: 'hidden',
   },
   addSubpageText: {
-    fontSize: 11,
-    fontWeight: '700',
-    flexShrink: 1,
-    minWidth: 0,
+    fontSize: 12,
+    fontWeight: '600',
   },
   subpagesGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: spacing.sm,
+    gap: 10,
   },
   subpageCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.sm,
-    padding: 11,
-    borderRadius: radii.md,
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 11,
     borderWidth: 1,
-    maxWidth: '100%',
-    overflow: 'hidden',
-  },
-  subpageIconBox: {
-    width: 34,
-    height: 34,
-    borderRadius: radii.squircle,
-    borderCurve: 'continuous',
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
   },
   subpageBody: {
     flex: 1,
@@ -2182,67 +2137,84 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    minWidth: 0,
   },
   subpageCardTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-    flexShrink: 1,
-    minWidth: 0,
+    flex: 1,
+    fontSize: 13.5,
+    fontWeight: '600',
   },
   subpageCardMeta: {
-    fontSize: 11,
-    ...typography.caption,
+    fontSize: 11.5,
   },
-  subpagesEmpty: {
-    fontSize: 12,
-    lineHeight: 18,
-    ...typography.body,
-  },
-  emptyState: {
+  emptyWorkspace: {
+    flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: spacing.xxl,
-    gap: spacing.sm,
+    padding: spacing.xl,
+    gap: 10,
+    minHeight: 380,
   },
   emptyTitle: {
-    fontSize: 17,
-    ...typography.cardTitle,
+    fontSize: 20,
+    ...typography.heading2,
   },
-  emptySubtitle: {
+  emptySub: {
     fontSize: 13,
     textAlign: 'center',
-    maxWidth: 320,
   },
   emptyActions: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'center',
+    gap: 10,
+    marginTop: 6,
+  },
+  emptyPrimaryBtn: {
+    flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.sm,
-    marginTop: spacing.xs,
+    gap: 6,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: radii.pill,
+  },
+  emptyPrimaryText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  emptySecondaryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: radii.pill,
+    borderWidth: 1,
+  },
+  emptySecondaryText: {
+    fontSize: 13,
+    fontWeight: '600',
   },
   drawerBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.56)',
+    backgroundColor: 'rgba(0, 0, 0, 0.50)',
     flexDirection: 'row',
   },
   drawerPanel: {
     width: '84%',
     maxWidth: 320,
     height: '100%',
-    padding: spacing.md,
-    paddingTop: Platform.OS === 'ios' ? 54 : spacing.lg,
-    gap: spacing.sm,
+    padding: 12,
+    borderRightWidth: 1,
+    gap: 8,
   },
-  drawerTop: {
+  drawerTopBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 4,
+    paddingHorizontal: 6,
+    paddingVertical: 4,
   },
   drawerTitle: {
-    fontSize: 15,
-    ...typography.cardTitle,
+    fontSize: 14,
+    fontWeight: '700',
   },
 });

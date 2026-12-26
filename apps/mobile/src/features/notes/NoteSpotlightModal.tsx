@@ -23,7 +23,7 @@ import {
 import { radii, shadows, spacing } from '../../theme/tokens';
 import { useTheme } from '../../theme/ThemeContext';
 import { LiquidGlassCard } from '../../components/glass/LiquidGlassCard';
-import { resolveNoteIcon } from './noteIcons';
+import { NotePageIcon } from './NotePageIcon';
 import { isNotePinLocked } from './notePinLock';
 import {
   buildSearchHits,
@@ -232,7 +232,6 @@ export const NoteSpotlightModal: React.FC<NoteSpotlightModalProps> = ({
                 </View>
               ) : (
                 hits.map((hit, idx) => {
-                  const IconComp = resolveNoteIcon(hit.page.icon);
                   const isFocused = idx === highlightIndex;
 
                   return (
@@ -261,9 +260,10 @@ export const NoteSpotlightModal: React.FC<NoteSpotlightModalProps> = ({
                           },
                         ]}
                       >
-                        <IconComp
+                        <NotePageIcon
+                          page={hit.page}
                           size={16}
-                          color={
+                          defaultColor={
                             isFocused
                               ? theme.accentPrimaryLink
                               : theme.textSecondary

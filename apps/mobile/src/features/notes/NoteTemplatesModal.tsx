@@ -11,7 +11,8 @@ import { ArrowRight, Sparkles, X } from '../../components/icons';
 import { radii, shadows, spacing, typography } from '../../theme/tokens';
 import { useTheme } from '../../theme/ThemeContext';
 import { LiquidGlassCard } from '../../components/glass/LiquidGlassCard';
-import { resolveNoteIcon } from './noteIcons';
+import { resolveCoverPreset } from './noteDocument';
+import { NoteCoverSurface, NotePageIcon } from './NotePageIcon';
 import { NOTE_TEMPLATES, type NoteTemplateId } from './noteTemplates';
 import {
   webModalBackdropSafeStyle,
@@ -71,7 +72,7 @@ export const NoteTemplatesModal: React.FC<NoteTemplatesModalProps> = ({
               contentContainerStyle={styles.grid}
             >
               {NOTE_TEMPLATES.map((tpl) => {
-                const IconComp = resolveNoteIcon(tpl.icon);
+                const preset = resolveCoverPreset(tpl.coverPreset);
                 return (
                   <Pressable
                     key={tpl.id}
@@ -88,17 +89,32 @@ export const NoteTemplatesModal: React.FC<NoteTemplatesModalProps> = ({
                       },
                     ]}
                   >
+                    <NoteCoverSurface
+                      cover={
+                        preset
+                          ? { type: preset.type, value: preset.id }
+                          : null
+                      }
+                      style={styles.tplCoverStrip}
+                    />
                     <View style={styles.tplTop}>
                       <View
                         style={[
                           styles.tplIconBox,
                           {
-                            backgroundColor: theme.accentPrimarySoft,
-                            borderColor: theme.accentPrimaryBorder,
+                            backgroundColor: theme.card,
+                            borderColor: theme.glassBorder,
                           },
                         ]}
                       >
-                        <IconComp size={18} color={theme.accentPrimaryLink} />
+                        <NotePageIcon
+                          iconStyle={{
+                            kind: 'vector',
+                            value: tpl.icon,
+                            color: tpl.iconColor,
+                          }}
+                          size={18}
+                        />
                       </View>
                       <ArrowRight size={15} color={theme.textMuted} strokeWidth={2} />
                     </View>
@@ -195,6 +211,13 @@ const styles = StyleSheet.create({
     borderRadius: radii.lg,
     padding: spacing.md,
     gap: 6,
+    overflow: 'hidden',
+  },
+  tplCoverStrip: {
+    height: 8,
+    marginHorizontal: -spacing.md,
+    marginTop: -spacing.md,
+    marginBottom: 4,
   },
   tplTop: {
     flexDirection: 'row',

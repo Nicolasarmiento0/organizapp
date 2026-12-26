@@ -31,7 +31,11 @@ const MAX_HISTORY_STEPS = 50;
 const TYPING_COALESCE_MS = 900;
 
 function cloneBlocks(blocks: NoteBlock[]): NoteBlock[] {
-  return blocks.map((block) => ({ ...block }));
+  try {
+    return JSON.parse(JSON.stringify(blocks)) as NoteBlock[];
+  } catch {
+    return blocks.map((block) => ({ ...block }));
+  }
 }
 
 function cloneSnapshot(snapshot: NoteHistorySnapshot): NoteHistorySnapshot {
@@ -42,20 +46,48 @@ function cloneSnapshot(snapshot: NoteHistorySnapshot): NoteHistorySnapshot {
 }
 
 function areBlocksEqual(a: NoteBlock, b: NoteBlock): boolean {
-  return (
-    a.id === b.id &&
-    a.type === b.type &&
-    a.text === b.text &&
-    a.checked === b.checked &&
-    a.tone === b.tone &&
-    a.language === b.language &&
-    a.linkedTaskId === b.linkedTaskId &&
-    a.imageUrl === b.imageUrl &&
-    a.imageKey === b.imageKey &&
-    a.imageSizeKb === b.imageSizeKb &&
-    a.imageStatus === b.imageStatus &&
-    a.caption === b.caption
-  );
+  if (
+    a.id !== b.id ||
+    a.type !== b.type ||
+    a.text !== b.text ||
+    a.checked !== b.checked ||
+    a.tone !== b.tone ||
+    a.language !== b.language ||
+    a.blockColor !== b.blockColor ||
+    a.linkedTaskId !== b.linkedTaskId ||
+    a.imageUrl !== b.imageUrl ||
+    a.imageKey !== b.imageKey ||
+    a.imageSizeKb !== b.imageSizeKb ||
+    a.imageStatus !== b.imageStatus ||
+    a.imageWidthPercent !== b.imageWidthPercent ||
+    a.imageAlign !== b.imageAlign ||
+    a.caption !== b.caption ||
+    a.isOpen !== b.isOpen ||
+    a.linkedPageId !== b.linkedPageId ||
+    a.linkedPageTitle !== b.linkedPageTitle ||
+    a.tableHeader !== b.tableHeader
+  ) {
+    return false;
+  }
+
+  if (
+    a.children ||
+    b.children ||
+    a.columns ||
+    b.columns ||
+    a.tableRows ||
+    b.tableRows ||
+    a.galleryItems ||
+    b.galleryItems ||
+    a.database ||
+    b.database ||
+    a.liveWidget ||
+    b.liveWidget
+  ) {
+    return JSON.stringify(a) === JSON.stringify(b);
+  }
+
+  return true;
 }
 
 function areSnapshotsEqual(

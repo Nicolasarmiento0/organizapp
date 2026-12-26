@@ -19,6 +19,17 @@ export interface UploadedMediaResult {
   uploadedToR2: boolean;
 }
 
+export type MediaCompressionProfile = 'inline' | 'cover' | 'icon';
+
+const PROFILE_LIMITS: Record<
+  MediaCompressionProfile,
+  { maxEdge: number; maxBytes: number }
+> = {
+  inline: { maxEdge: 1280, maxBytes: 85 * 1024 },
+  cover: { maxEdge: 1600, maxBytes: 150 * 1024 },
+  icon: { maxEdge: 256, maxBytes: 30 * 1024 },
+};
+
 const TARGET_MAX_EDGE = 1280;
 const TARGET_MAX_BYTES = 85 * 1024; // Objetivo ~80 KB WebP
 const QUALITY_STEPS = [0.78, 0.64, 0.5, 0.38, 0.28];
@@ -55,17 +66,22 @@ function canvasToDataUrl(
  * Comprime una imagen en Web a WebP (~80 KB, máx. 1280px) usando Canvas nativo.
  */
 export async function compressWebImageFile(
-  file: Blob
+  file: Blob,
+  profile: MediaCompressionProfile = 'inline'
 ): Promise<CompressedImagePayload> {
   if (typeof document === 'undefined') {
     throw new Error('DOM Canvas no disponible');
   }
 
+  const limits = PROFILE_LIMITS[profile] ?? {
+    maxEdge: TARGET_MAX_EDGE,
+    maxBytes: TARGET_MAX_BYTES,
+  };
   const img = await loadHtmlImageFromBlob(file);
-  const srcWidth = img.naturalWidth || img.width || 1280;
+  const srcWidth = img.naturalWidth || img.width || limits.maxEdge;
   const srcHeight = img.naturalHeight || img.height || 720;
   const longest = Math.max(srcWidth, srcHeight);
-  const scale = longest > TARGET_MAX_EDGE ? TARGET_MAX_EDGE / longest : 1;
+  const scale = longest > limits.maxEdge ? limits.maxEdge / longest : 1;
 
   let width = Math.max(1, Math.round(srcWidth * scale));
   let height = Math.max(1, Math.round(srcHeight * scale));
@@ -97,13 +113,13 @@ export async function compressWebImageFile(
     bestType = contentType;
     bestSize = sizeBytes;
 
-    if (sizeBytes <= TARGET_MAX_BYTES) {
+    if (sizeBytes <= limits.maxBytes) {
       break;
     }
   }
 
-  // Último paso: si una imagen muy densa supera 85 KB, reduce escala un 25% adicional
-  if (bestSize > TARGET_MAX_BYTES && Math.max(width, height) > 720) {
+  // Último paso: si una imagen muy densa supera el límite, reduce escala un 25% adicional
+  if (bestSize > limits.maxBytes && Math.max(width, height) > Math.min(720, limits.maxEdge)) {
     width = Math.max(1, Math.round(width * 0.75));
     height = Math.max(1, Math.round(height * 0.75));
     canvas.width = width;
@@ -130,30 +146,31 @@ export async function compressWebImageFile(
   };
 }
 
-function pickWebImageBlob(): Promise<File | null> {
+function pickWebImageFiles(multiple: boolean): Promise<File[]> {
   return new Promise((resolve) => {
     if (typeof document === 'undefined') {
-      resolve(null);
+      resolve([]);
       return;
     }
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = 'image/*';
+    input.multiple = multiple;
     input.style.display = 'none';
 
     let settled = false;
-    const finalize = (file: File | null) => {
+    const finalize = (files: File[]) => {
       if (settled) return;
       settled = true;
       if (input.parentNode) input.parentNode.removeChild(input);
-      resolve(file);
+      resolve(files);
     };
 
     input.onchange = () => {
-      finalize(input.files?.[0] ?? null);
+      finalize(input.files ? Array.from(input.files) : []);
     };
     input.oncancel = () => {
-      finalize(null);
+      finalize([]);
     };
 
     document.body.appendChild(input);
@@ -161,17 +178,27 @@ function pickWebImageBlob(): Promise<File | null> {
   });
 }
 
+function pickWebImageBlob(): Promise<File | null> {
+  return pickWebImageFiles(false).then((files) => files[0] ?? null);
+}
+
 /**
- * Selecciona una imagen (Galería o Cámara) y la comprime localmente a WebP (~80 KB).
+ * Selecciona una imagen (Galería o Cámara) y la comprime localmente a WebP.
  */
 export async function pickAndCompressImage(
-  source: 'gallery' | 'camera' = 'gallery'
+  source: 'gallery' | 'camera' = 'gallery',
+  profile: MediaCompressionProfile = 'inline'
 ): Promise<CompressedImagePayload | null> {
   if (Platform.OS === 'web') {
     const file = await pickWebImageBlob();
     if (!file) return null;
-    return compressWebImageFile(file);
+    return compressWebImageFile(file, profile);
   }
+
+  const limits = PROFILE_LIMITS[profile] ?? {
+    maxEdge: TARGET_MAX_EDGE,
+    maxBytes: TARGET_MAX_BYTES,
+  };
 
   if (source === 'camera') {
     const perm = await ImagePicker.requestCameraPermissionsAsync();
@@ -199,13 +226,13 @@ export async function pickAndCompressImage(
   }
 
   const asset = pickerResult.assets[0];
-  const srcWidth = asset.width || TARGET_MAX_EDGE;
-  const srcHeight = asset.height || TARGET_MAX_EDGE;
+  const srcWidth = asset.width || limits.maxEdge;
+  const srcHeight = asset.height || limits.maxEdge;
   const resizeAction =
-    Math.max(srcWidth, srcHeight) > TARGET_MAX_EDGE
+    Math.max(srcWidth, srcHeight) > limits.maxEdge
       ? srcWidth >= srcHeight
-        ? [{ resize: { width: TARGET_MAX_EDGE } }]
-        : [{ resize: { height: TARGET_MAX_EDGE } }]
+        ? [{ resize: { width: limits.maxEdge } }]
+        : [{ resize: { height: limits.maxEdge } }]
       : [];
 
   let bestPayload: CompressedImagePayload | null = null;
@@ -228,12 +255,80 @@ export async function pickAndCompressImage(
       sizeBytes,
     };
 
-    if (sizeBytes <= TARGET_MAX_BYTES) {
+    if (sizeBytes <= limits.maxBytes) {
       break;
     }
   }
 
   return bestPayload;
+}
+
+/**
+ * Selecciona una o múltiples imágenes para galerías dentro de una página.
+ */
+export async function pickAndCompressMultipleImages(
+  profile: MediaCompressionProfile = 'inline'
+): Promise<CompressedImagePayload[]> {
+  if (Platform.OS === 'web') {
+    const files = await pickWebImageFiles(true);
+    const out: CompressedImagePayload[] = [];
+    for (const file of files.slice(0, 8)) {
+      out.push(await compressWebImageFile(file, profile));
+    }
+    return out;
+  }
+
+  const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+  if (!perm.granted) return [];
+
+  const pickerResult = await ImagePicker.launchImageLibraryAsync({
+    mediaTypes: ['images'],
+    allowsMultipleSelection: true,
+    selectionLimit: 6,
+    quality: 0.9,
+    exif: false,
+  });
+
+  if (pickerResult.canceled || !pickerResult.assets?.length) {
+    return [];
+  }
+
+  const limits = PROFILE_LIMITS[profile] ?? {
+    maxEdge: TARGET_MAX_EDGE,
+    maxBytes: TARGET_MAX_BYTES,
+  };
+  const out: CompressedImagePayload[] = [];
+  for (const asset of pickerResult.assets.slice(0, 6)) {
+    const srcWidth = asset.width || limits.maxEdge;
+    const srcHeight = asset.height || limits.maxEdge;
+    const resizeAction =
+      Math.max(srcWidth, srcHeight) > limits.maxEdge
+        ? srcWidth >= srcHeight
+          ? [{ resize: { width: limits.maxEdge } }]
+          : [{ resize: { height: limits.maxEdge } }]
+        : [];
+    let bestPayload: CompressedImagePayload | null = null;
+    for (const quality of QUALITY_STEPS) {
+      const result = await manipulateAsync(asset.uri, resizeAction, {
+        compress: quality,
+        format: SaveFormat.WEBP,
+        base64: true,
+      });
+      const base64 = result.base64 ?? '';
+      const sizeBytes = estimateBase64Bytes(base64);
+      bestPayload = {
+        dataUrl: `data:image/webp;base64,${base64}`,
+        base64,
+        contentType: 'image/webp',
+        width: result.width,
+        height: result.height,
+        sizeBytes,
+      };
+      if (sizeBytes <= limits.maxBytes) break;
+    }
+    if (bestPayload) out.push(bestPayload);
+  }
+  return out;
 }
 
 /**

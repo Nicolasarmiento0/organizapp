@@ -8,10 +8,11 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { Swipeable } from 'react-native-gesture-handler';
-import type { TaskRecord } from '@organiza/shared/schema';
+import type { NotePageRecord, TaskRecord } from '@organiza/shared/schema';
 import {
   ArrowDown,
   ArrowRight,
@@ -19,10 +20,13 @@ import {
   Camera,
   Check,
   Checklist,
+  ChevronDown,
+  ChevronRight,
   CloudUpload,
   Code,
   Copy,
   DangerTriangle,
+  DocumentAdd,
   Gallery,
   GalleryAdd,
   InfoCircle,
@@ -43,23 +47,47 @@ import {
   uploadCompressedImageToR2,
 } from '../../services/mediaUpload';
 import { copyTextToClipboard } from '../../utils/clipboard';
+import type { DatabaseRow } from './database/noteDatabaseTypes';
+import { NoteDatabaseBlock } from './database/NoteDatabaseBlock';
 import {
   createBlock,
+  createBlockFromSlashCommand,
   detectLiveMarkdownShortcut,
   getNextCalloutTone,
   SLASH_BLOCK_COMMANDS,
+  SLASH_COMMAND_CATEGORIES,
   type CalloutTone,
   type NoteBlock,
-  type NoteBlockType,
+  type SlashBlockCommand,
 } from './noteBlocks';
+import { NOTE_BLOCK_COLORS, type NoteBlockColorId } from './noteDocument';
+import { NoteImageGalleryBlock } from './NoteImageGalleryBlock';
+import { NoteLiveWidgetBlock } from './NoteLiveWidgetBlock';
+import { NotePageIcon } from './NotePageIcon';
+import { NotePageLinkBlock } from './NotePageLinkBlock';
+import { NoteSimpleTableBlock } from './NoteSimpleTableBlock';
+import { getNoteDisplayTitle } from './noteTree';
 
 export interface NoteBlockEditorProps {
   blocks: NoteBlock[];
   linkedTasksByBlockId: Record<string, TaskRecord>;
   headingColor: string;
+  allPages?: NotePageRecord[];
+  currentPageId?: string | null;
+  userId?: string;
+  nested?: boolean;
   onChangeBlocks: (nextBlocks: NoteBlock[]) => void;
   onPromoteBlockToTask: (block: NoteBlock) => void;
   onOpenLinkedTask?: (task: TaskRecord) => void;
+  onNavigateToPage?: (pageId: string) => void;
+  onCreateSubpageInline?: (title: string) => NotePageRecord | null;
+  onOpenOrCreateDatabaseRowPage?: (
+    row: DatabaseRow,
+    onAttachPageId: (pageId: string) => void
+  ) => void;
+  onOpenModuleRoute?: (
+    route: '/(tabs)/calendar' | '/(tabs)/reminders' | '/(tabs)/habits'
+  ) => void;
 }
 
 const CALLOUT_TONE_META: Record<
@@ -72,18 +100,38 @@ const CALLOUT_TONE_META: Record<
   focus: { label: 'Enfoque', icon: Target },
 };
 
-const QUICK_ADD_BUTTONS: Array<{
-  type: NoteBlockType;
-  label: string;
-}> = [
-  { type: 'paragraph', label: 'Texto' },
-  { type: 'h1', label: 'H1' },
-  { type: 'h2', label: 'H2' },
-  { type: 'checklist', label: 'Checklist' },
-  { type: 'callout', label: 'Callout' },
-  { type: 'code', label: 'Código' },
-  { type: 'image', label: 'Imagen' },
-  { type: 'divider', label: '---' },
+const QUICK_ADD_COMMAND_IDS = [
+  'paragraph',
+  'h1',
+  'h2',
+  'checklist',
+  'toggle',
+  'columns_2',
+  'table',
+  'image',
+  'gallery',
+  'db_table',
+  'live_uni_board',
+  'live_events',
+  'live_tasks',
+  'page_link',
+  'callout',
+  'quote',
+  'code',
+  'divider',
+] as const;
+
+const IMAGE_WIDTH_STEPS: readonly (45 | 70 | 100)[] = [45, 70, 100];
+
+const BLOCK_COLOR_ORDER: readonly NoteBlockColorId[] = [
+  'default',
+  'gray',
+  'coral',
+  'orange',
+  'amber',
+  'emerald',
+  'blue',
+  'purple',
 ];
 
 const CODE_FONT = Platform.select({
@@ -236,13 +284,23 @@ export const NoteBlockEditor: React.FC<NoteBlockEditorProps> = ({
   blocks,
   linkedTasksByBlockId,
   headingColor,
+  allPages = [],
+  currentPageId = null,
+  userId = '',
+  nested = false,
   onChangeBlocks,
   onPromoteBlockToTask,
   onOpenLinkedTask,
+  onNavigateToPage,
+  onCreateSubpageInline,
+  onOpenOrCreateDatabaseRowPage,
+  onOpenModuleRoute,
 }) => {
   const { theme, isDark } = useTheme();
+  const { width } = useWindowDimensions();
+  const isWideColumns = width >= 740;
   const [focusedBlockId, setFocusedBlockId] = useState<string | null>(
-    blocks[0]?.id ?? null
+    nested ? null : blocks[0]?.id ?? null
   );
   const [copiedBlockId, setCopiedBlockId] = useState<string | null>(null);
   const [lightboxBlock, setLightboxBlock] = useState<NoteBlock | null>(null);
@@ -289,7 +347,7 @@ export const NoteBlockEditor: React.FC<NoteBlockEditorProps> = ({
   }, [blocks]);
 
   useEffect(() => {
-    if (Platform.OS !== 'web' || typeof window === 'undefined') {
+    if (nested || Platform.OS !== 'web' || typeof window === 'undefined') {
       return undefined;
     }
     const rootEl = editorContainerRef.current as unknown as HTMLElement | null;
@@ -348,10 +406,11 @@ export const NoteBlockEditor: React.FC<NoteBlockEditorProps> = ({
         styleAny.overflowAnchor = entry.prev;
       }
     };
-  }, []);
+  }, [nested]);
 
   useEffect(() => {
     if (
+      nested ||
       Platform.OS !== 'web' ||
       typeof window === 'undefined' ||
       typeof document === 'undefined'
@@ -359,7 +418,9 @@ export const NoteBlockEditor: React.FC<NoteBlockEditorProps> = ({
       return undefined;
     }
 
-    const isInsideEditor = (node: EventTarget | null): node is HTMLInputElement | HTMLTextAreaElement => {
+    const isInsideEditor = (
+      node: EventTarget | null
+    ): node is HTMLInputElement | HTMLTextAreaElement => {
       const root = editorContainerRef.current as unknown as HTMLElement | null;
       if (!root || !(node instanceof HTMLElement)) return false;
       const isTextControl =
@@ -435,7 +496,7 @@ export const NoteBlockEditor: React.FC<NoteBlockEditorProps> = ({
             try {
               targetEl.setSelectionRange(sel.start, sel.end);
             } catch {
-              // Ignorar si el input no soporta setSelectionRange
+              // Ignorar
             }
           }
         }
@@ -455,12 +516,15 @@ export const NoteBlockEditor: React.FC<NoteBlockEditorProps> = ({
       window.removeEventListener('keydown', handleCapsLockEvent, true);
       window.removeEventListener('keyup', handleCapsLockEvent, true);
     };
-  }, []);
+  }, [nested]);
 
   const bodyTextColor = headingColor;
   const notePlaceholderColor = isDark
-    ? 'rgba(245, 247, 250, 0.30)'
-    : 'rgba(15, 17, 21, 0.32)';
+    ? 'rgba(245, 247, 250, 0.28)'
+    : 'rgba(15, 17, 21, 0.30)';
+  const subtleBorder = isDark
+    ? 'rgba(255, 255, 255, 0.08)'
+    : 'rgba(15, 17, 21, 0.08)';
 
   const updateBlockAt = (index: number, patch: Partial<NoteBlock>) => {
     const next = blocks.map((b, i) => (i === index ? { ...b, ...patch } : b));
@@ -474,12 +538,8 @@ export const NoteBlockEditor: React.FC<NoteBlockEditorProps> = ({
     onChangeBlocks(next);
   };
 
-  const insertBlockAfter = (
-    index: number,
-    type: NoteBlockType,
-    initialText = ''
-  ) => {
-    const created = createBlock(type, { text: initialText });
+  const insertCommandAfter = (index: number, cmd: SlashBlockCommand) => {
+    const created = createBlockFromSlashCommand(cmd);
     const next = [
       ...blocks.slice(0, index + 1),
       created,
@@ -495,7 +555,7 @@ export const NoteBlockEditor: React.FC<NoteBlockEditorProps> = ({
     targetBlockId: string,
     source: 'gallery' | 'camera' = 'gallery'
   ) => {
-    const compressed = await pickAndCompressImage(source);
+    const compressed = await pickAndCompressImage(source, 'inline');
     if (!compressed) return;
 
     const sizeKb = Math.max(1, Math.round(compressed.sizeBytes / 1024));
@@ -519,7 +579,7 @@ export const NoteBlockEditor: React.FC<NoteBlockEditorProps> = ({
     index: number,
     source: 'gallery' | 'camera' = 'gallery'
   ) => {
-    const compressed = await pickAndCompressImage(source);
+    const compressed = await pickAndCompressImage(source, 'inline');
     if (!compressed) return;
 
     const sizeKb = Math.max(1, Math.round(compressed.sizeBytes / 1024));
@@ -527,6 +587,8 @@ export const NoteBlockEditor: React.FC<NoteBlockEditorProps> = ({
       imageUrl: compressed.dataUrl,
       imageSizeKb: sizeKb,
       imageStatus: 'uploading',
+      imageWidthPercent: 100,
+      imageAlign: 'center',
       caption: '',
       text: '',
     });
@@ -639,16 +701,30 @@ export const NoteBlockEditor: React.FC<NoteBlockEditorProps> = ({
     updateBlockAt(index, { text: rawText });
   };
 
-  const handleSlashSelect = (index: number, type: NoteBlockType) => {
+  const handleSlashSelect = (index: number, cmd: SlashBlockCommand) => {
     const current = blocks[index];
     if (!current) return;
-    const converted = createBlock(type, { id: current.id, text: '' });
+    const fresh = createBlockFromSlashCommand(cmd);
+    const converted: NoteBlock = { ...fresh, id: current.id };
     const next = blocks.map((b, i) => (i === index ? converted : b));
     pendingFocusIdRef.current = converted.id;
     onChangeBlocks(next);
-    if (type === 'image') {
+    if (cmd.type === 'image') {
       void handlePickAndUploadImageForBlock(current.id, 'gallery');
     }
+  };
+
+  const handleConvertParagraphToPageLink = (index: number, targetPage: NotePageRecord) => {
+    const current = blocks[index];
+    if (!current) return;
+    const converted = createBlock('page_link', {
+      id: current.id,
+      linkedPageId: targetPage.id,
+      linkedPageTitle: getNoteDisplayTitle(targetPage),
+      text: getNoteDisplayTitle(targetPage),
+    });
+    const next = blocks.map((b, i) => (i === index ? converted : b));
+    onChangeBlocks(next);
   };
 
   const handleCopyCode = async (block: NoteBlock) => {
@@ -691,32 +767,30 @@ export const NoteBlockEditor: React.FC<NoteBlockEditorProps> = ({
     [blocks, focusedBlockId]
   );
 
+  const quickCommands = useMemo(() => {
+    const byId = new Map(SLASH_BLOCK_COMMANDS.map((c) => [c.id, c]));
+    return QUICK_ADD_COMMAND_IDS.map((id) => byId.get(id)).filter(
+      (c): c is SlashBlockCommand => Boolean(c)
+    );
+  }, []);
+
   return (
-    <View ref={editorContainerRef} style={styles.container}>
-      {/* Pista discreta de atajos Markdown */}
-      <View
-        style={[
-          styles.hintsStrip,
-          { backgroundColor: theme.cardElevated, borderColor: theme.glassBorder },
-        ]}
-      >
-        <Text style={[styles.hintText, { color: theme.textMuted }]}>
-          Atajos:{' '}
-          <Text style={[styles.hintCode, { color: theme.textPrimary }]}># </Text>
-          H1 ·{' '}
-          <Text style={[styles.hintCode, { color: theme.textPrimary }]}>- [ ] </Text>
-          Checklist ·{' '}
-          <Text style={[styles.hintCode, { color: theme.textPrimary }]}>&gt; </Text>
-          Callout ·{' '}
-          <Text style={[styles.hintCode, { color: theme.textPrimary }]}>```</Text>{' '}
-          Código ·{' '}
-          <Text style={[styles.hintCode, { color: theme.accentPrimaryLink }]}>/</Text>{' '}
-          Menú
-          {Platform.OS === 'web'
-            ? ' · Pega fotos con Ctrl/Cmd+V'
-            : ' · Desliza → para Hoy'}
-        </Text>
-      </View>
+    <View ref={editorContainerRef} style={[styles.container, nested && styles.containerNested]}>
+      {/* Pista discreta de comandos (solo en editor raíz) */}
+      {!nested ? (
+        <View style={styles.hintsRow}>
+          <Text style={[styles.hintText, { color: theme.textMuted }]}>
+            Escribe{' '}
+            <Text style={[styles.hintCode, { color: theme.accentPrimaryLink }]}>/</Text>{' '}
+            para bloques, bases de datos o vistas vivas ·{' '}
+            <Text style={[styles.hintCode, { color: theme.textSecondary }]}>[[</Text>{' '}
+            para enlazar páginas ·{' '}
+            <Text style={[styles.hintCode, { color: theme.textSecondary }]}>&gt;&gt; </Text>
+            toggle
+            {Platform.OS === 'web' ? ' · Ctrl/Cmd+V para pegar imágenes' : ''}
+          </Text>
+        </View>
+      ) : null}
 
       {/* Lista de bloques */}
       <View style={styles.blocksList}>
@@ -736,13 +810,65 @@ export const NoteBlockEditor: React.FC<NoteBlockEditorProps> = ({
             ? block.text.slice(1).toLowerCase().trim()
             : '';
           const slashCommands = showSlashMenu
-            ? SLASH_BLOCK_COMMANDS.filter(
-                (cmd) =>
+            ? SLASH_BLOCK_COMMANDS.filter((cmd) => {
+                if (nested && (cmd.type === 'columns' || cmd.type === 'database')) {
+                  return false;
+                }
+                return (
                   !slashQuery ||
                   cmd.label.toLowerCase().includes(slashQuery) ||
-                  cmd.slash.toLowerCase().includes(slashQuery)
-              )
+                  cmd.slash.toLowerCase().includes(slashQuery) ||
+                  cmd.hint.toLowerCase().includes(slashQuery)
+                );
+              })
             : [];
+
+          // Autocompletado [[Página]]
+          const showWikiLinkMenu =
+            isFocused &&
+            block.type === 'paragraph' &&
+            block.text.startsWith('[[') &&
+            !block.text.includes('\n');
+          const wikiQuery = showWikiLinkMenu
+            ? block.text.slice(2).replace(/\]\]$/, '').trim().toLowerCase()
+            : '';
+          const wikiCandidates = showWikiLinkMenu
+            ? allPages
+                .filter((p) => p.id !== currentPageId)
+                .filter(
+                  (p) =>
+                    !wikiQuery ||
+                    getNoteDisplayTitle(p).toLowerCase().includes(wikiQuery)
+                )
+                .slice(0, 6)
+            : [];
+
+          const blockTintDef = block.blockColor
+            ? NOTE_BLOCK_COLORS[block.blockColor]
+            : undefined;
+          const blockTintStyle =
+            blockTintDef && block.blockColor && block.blockColor !== 'default'
+              ? {
+                  backgroundColor: isDark
+                    ? blockTintDef.bgDark
+                    : blockTintDef.bgLight,
+                  borderColor: isDark
+                    ? blockTintDef.borderDark
+                    : blockTintDef.borderLight,
+                  borderWidth: 1,
+                  borderRadius: 10,
+                  paddingHorizontal: 10,
+                  paddingVertical: 6,
+                }
+              : undefined;
+
+          const supportsBlockColor =
+            block.type === 'paragraph' ||
+            block.type === 'h1' ||
+            block.type === 'h2' ||
+            block.type === 'h3' ||
+            block.type === 'quote' ||
+            block.type === 'toggle';
 
           const renderBlockToolbar = () => {
             if (!isFocused && !linkedTask) return null;
@@ -808,6 +934,36 @@ export const NoteBlockEditor: React.FC<NoteBlockEditorProps> = ({
                   </Pressable>
                 ) : null}
 
+                {isFocused && supportsBlockColor ? (
+                  <View style={styles.colorDotsRow}>
+                    {BLOCK_COLOR_ORDER.map((cid) => {
+                      const c = NOTE_BLOCK_COLORS[cid];
+                      const active = (block.blockColor ?? 'default') === cid;
+                      return (
+                        <Pressable
+                          key={cid}
+                          onPress={() =>
+                            updateBlockAt(index, {
+                              blockColor: cid === 'default' ? undefined : cid,
+                            })
+                          }
+                          accessibilityLabel={`Fondo ${c.label}`}
+                          style={[
+                            styles.colorDotBtn,
+                            {
+                              backgroundColor:
+                                cid === 'default' ? theme.card : c.swatch,
+                              borderColor: active
+                                ? theme.textPrimary
+                                : subtleBorder,
+                            },
+                          ]}
+                        />
+                      );
+                    })}
+                  </View>
+                ) : null}
+
                 {isFocused ? (
                   <View style={styles.blockOrderBtns}>
                     <Pressable
@@ -855,113 +1011,636 @@ export const NoteBlockEditor: React.FC<NoteBlockEditorProps> = ({
           };
 
           const renderInnerBlock = () => {
+            // --- BASE DE DATOS EMBEBIDA ---
+            if (block.type === 'database' && block.database) {
+              return (
+                <NoteDatabaseBlock
+                  database={block.database}
+                  allPages={allPages}
+                  isFocused={isFocused}
+                  onFocus={() => setFocusedBlockId(block.id)}
+                  onChangeDatabase={(nextDb) =>
+                    updateBlockAt(index, { database: nextDb })
+                  }
+                  onOpenOrCreateRowPage={(row, onAttachPageId) => {
+                    onOpenOrCreateDatabaseRowPage?.(row, onAttachPageId);
+                  }}
+                  onRemoveBlock={() => removeBlockAt(index)}
+                />
+              );
+            }
+
+            // --- BLOQUE VIVO DE ORGANIZA ---
+            if (block.type === 'live_widget' && block.liveWidget) {
+              return (
+                <NoteLiveWidgetBlock
+                  config={block.liveWidget}
+                  userId={userId}
+                  isFocused={isFocused}
+                  onFocus={() => setFocusedBlockId(block.id)}
+                  onChangeConfig={(nextCfg) =>
+                    updateBlockAt(index, { liveWidget: nextCfg })
+                  }
+                  onOpenModuleRoute={onOpenModuleRoute}
+                  onRemoveBlock={() => removeBlockAt(index)}
+                />
+              );
+            }
+
+            // --- GALERÍA DE IMÁGENES ---
+            if (block.type === 'gallery') {
+              return (
+                <NoteImageGalleryBlock
+                  items={block.galleryItems ?? []}
+                  isFocused={isFocused}
+                  onFocus={() => setFocusedBlockId(block.id)}
+                  onChangeItems={(nextItems) =>
+                    updateBlockAt(index, { galleryItems: nextItems })
+                  }
+                  onRemoveBlock={() => removeBlockAt(index)}
+                />
+              );
+            }
+
+            // --- TABLA SIMPLE ---
+            if (block.type === 'table') {
+              return (
+                <NoteSimpleTableBlock
+                  rows={block.tableRows ?? []}
+                  hasHeader={block.tableHeader ?? true}
+                  isFocused={isFocused}
+                  onFocus={() => setFocusedBlockId(block.id)}
+                  onChangeTable={(nextRows, nextHeader) =>
+                    updateBlockAt(index, {
+                      tableRows: nextRows,
+                      tableHeader: nextHeader,
+                    })
+                  }
+                  onRemoveBlock={() => removeBlockAt(index)}
+                />
+              );
+            }
+
+            // --- ENLACE A PÁGINA / SUBPÁGINA INLINE ---
+            if (block.type === 'page_link') {
+              return (
+                <NotePageLinkBlock
+                  linkedPageId={block.linkedPageId}
+                  linkedPageTitle={block.linkedPageTitle}
+                  allPages={allPages}
+                  currentPageId={currentPageId}
+                  isFocused={isFocused}
+                  onFocus={() => setFocusedBlockId(block.id)}
+                  onSelectLinkedPage={(target) =>
+                    updateBlockAt(index, {
+                      linkedPageId: target.id,
+                      linkedPageTitle: getNoteDisplayTitle(target),
+                      text: getNoteDisplayTitle(target),
+                    })
+                  }
+                  onCreateAndLinkSubpage={(title) => {
+                    const created = onCreateSubpageInline?.(title);
+                    if (created) {
+                      updateBlockAt(index, {
+                        linkedPageId: created.id,
+                        linkedPageTitle: getNoteDisplayTitle(created),
+                        text: getNoteDisplayTitle(created),
+                      });
+                    }
+                  }}
+                  onNavigateToPage={(pid) => onNavigateToPage?.(pid)}
+                  onRemoveBlock={() => removeBlockAt(index)}
+                />
+              );
+            }
+
+            // --- DESPLEGABLE (TOGGLE) ---
+            if (block.type === 'toggle') {
+              const isOpen = block.isOpen ?? true;
+              const children =
+                block.children && block.children.length > 0
+                  ? block.children
+                  : [createBlock('paragraph', { text: '' })];
+
+              return (
+                <View style={[styles.toggleBox, blockTintStyle]}>
+                  <View style={styles.toggleHeaderRow}>
+                    <Pressable
+                      onPress={() => updateBlockAt(index, { isOpen: !isOpen })}
+                      hitSlop={8}
+                      style={[
+                        styles.toggleChevronBtn,
+                        { backgroundColor: theme.pillBg },
+                      ]}
+                    >
+                      {isOpen ? (
+                        <ChevronDown
+                          size={13}
+                          color={theme.textPrimary}
+                          strokeWidth={2.2}
+                        />
+                      ) : (
+                        <ChevronRight
+                          size={13}
+                          color={theme.textPrimary}
+                          strokeWidth={2.2}
+                        />
+                      )}
+                    </Pressable>
+                    <TextInput
+                      ref={(el) => {
+                        inputRefs.current[block.id] = el;
+                      }}
+                      value={block.text}
+                      onFocus={() => setFocusedBlockId(block.id)}
+                      onChangeText={(txt) => updateBlockAt(index, { text: txt })}
+                      placeholder="Título del desplegable..."
+                      placeholderTextColor={notePlaceholderColor}
+                      multiline
+                      scrollEnabled={Platform.OS === 'web' ? undefined : false}
+                      numberOfLines={Platform.OS === 'web' ? 1 : undefined}
+                      style={[styles.toggleTitleInput, { color: bodyTextColor }]}
+                    />
+                  </View>
+
+                  {isOpen ? (
+                    <View
+                      style={[
+                        styles.toggleChildrenWrap,
+                        { borderLeftColor: subtleBorder },
+                      ]}
+                    >
+                      <NoteBlockEditor
+                        blocks={children}
+                        linkedTasksByBlockId={linkedTasksByBlockId}
+                        headingColor={headingColor}
+                        allPages={allPages}
+                        currentPageId={currentPageId}
+                        userId={userId}
+                        nested
+                        onChangeBlocks={(nextChildren) =>
+                          updateBlockAt(index, { children: nextChildren })
+                        }
+                        onPromoteBlockToTask={onPromoteBlockToTask}
+                        onOpenLinkedTask={onOpenLinkedTask}
+                        onNavigateToPage={onNavigateToPage}
+                        onCreateSubpageInline={onCreateSubpageInline}
+                        onOpenOrCreateDatabaseRowPage={onOpenOrCreateDatabaseRowPage}
+                        onOpenModuleRoute={onOpenModuleRoute}
+                      />
+                    </View>
+                  ) : null}
+
+                  {renderBlockToolbar()}
+                </View>
+              );
+            }
+
+            // --- COLUMNAS LADO A LADO (2 o 3 columnas) ---
+            if (block.type === 'columns') {
+              const columns =
+                block.columns && block.columns.length >= 2
+                  ? block.columns
+                  : [
+                      [createBlock('paragraph', { text: '' })],
+                      [createBlock('paragraph', { text: '' })],
+                    ];
+
+              return (
+                <View
+                  style={[
+                    styles.columnsShell,
+                    {
+                      borderColor: isFocused
+                        ? theme.accentPrimaryBorder
+                        : subtleBorder,
+                    },
+                  ]}
+                >
+                  <View style={styles.columnsHeaderBar}>
+                    <Text style={[styles.columnsTag, { color: theme.textMuted }]}>
+                      {columns.length} columnas
+                    </Text>
+                    <View style={styles.columnsHeaderActions}>
+                      <Pressable
+                        onPress={() => {
+                          if (columns.length === 2) {
+                            updateBlockAt(index, {
+                              columns: [
+                                ...columns,
+                                [createBlock('paragraph', { text: '' })],
+                              ],
+                            });
+                          } else {
+                            const merged = [...columns[1]!, ...columns[2]!];
+                            updateBlockAt(index, {
+                              columns: [columns[0]!, merged],
+                            });
+                          }
+                        }}
+                        style={[
+                          styles.colSwitchBtn,
+                          { backgroundColor: theme.pillBg },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.colSwitchText,
+                            { color: theme.textSecondary },
+                          ]}
+                        >
+                          {columns.length === 2 ? '+ 3ra col' : '2 cols'}
+                        </Text>
+                      </Pressable>
+                      <Pressable
+                        onPress={() => removeBlockAt(index)}
+                        hitSlop={6}
+                        style={[
+                          styles.miniToolBtn,
+                          { backgroundColor: theme.dangerSoft },
+                        ]}
+                      >
+                        <Trash2 size={11} color={theme.danger} />
+                      </Pressable>
+                    </View>
+                  </View>
+
+                  <View
+                    style={[
+                      styles.columnsGrid,
+                      isWideColumns && styles.columnsGridRow,
+                    ]}
+                  >
+                    {columns.map((colBlocks, colIdx) => (
+                      <View
+                        key={`${block.id}_col_${colIdx}`}
+                        style={[
+                          styles.columnPane,
+                          isWideColumns && styles.columnPaneWide,
+                          {
+                            borderColor: subtleBorder,
+                            backgroundColor: isDark
+                              ? 'rgba(255,255,255,0.015)'
+                              : 'rgba(15,17,21,0.015)',
+                          },
+                        ]}
+                      >
+                        <NoteBlockEditor
+                          blocks={colBlocks}
+                          linkedTasksByBlockId={linkedTasksByBlockId}
+                          headingColor={headingColor}
+                          allPages={allPages}
+                          currentPageId={currentPageId}
+                          userId={userId}
+                          nested
+                          onChangeBlocks={(nextColBlocks) => {
+                            const nextCols = columns.map((c, ci) =>
+                              ci === colIdx ? nextColBlocks : c
+                            );
+                            updateBlockAt(index, { columns: nextCols });
+                          }}
+                          onPromoteBlockToTask={onPromoteBlockToTask}
+                          onOpenLinkedTask={onOpenLinkedTask}
+                          onNavigateToPage={onNavigateToPage}
+                          onCreateSubpageInline={onCreateSubpageInline}
+                          onOpenOrCreateDatabaseRowPage={
+                            onOpenOrCreateDatabaseRowPage
+                          }
+                          onOpenModuleRoute={onOpenModuleRoute}
+                        />
+                        <Pressable
+                          onPress={() => {
+                            const nextCols = columns.map((c, ci) =>
+                              ci === colIdx
+                                ? [...c, createBlock('paragraph', { text: '' })]
+                                : c
+                            );
+                            updateBlockAt(index, { columns: nextCols });
+                          }}
+                          style={styles.colAddBlockBtn}
+                        >
+                          <Plus size={11} color={theme.textMuted} strokeWidth={2} />
+                          <Text
+                            style={[
+                              styles.colAddBlockText,
+                              { color: theme.textMuted },
+                            ]}
+                          >
+                            Bloque
+                          </Text>
+                        </Pressable>
+                      </View>
+                    ))}
+                  </View>
+                </View>
+              );
+            }
+
+            // --- CITA EDITORIAL (QUOTE) ---
+            if (block.type === 'quote') {
+              return (
+                <View style={[styles.blockWrap, blockTintStyle]}>
+                  <View
+                    style={[
+                      styles.quoteBox,
+                      { borderLeftColor: theme.accentPrimary },
+                    ]}
+                  >
+                    <TextInput
+                      ref={(el) => {
+                        inputRefs.current[block.id] = el;
+                      }}
+                      value={block.text}
+                      onFocus={() => setFocusedBlockId(block.id)}
+                      onChangeText={(txt) => handleTextChange(index, block, txt)}
+                      placeholder="Cita destacada o reflexión..."
+                      placeholderTextColor={notePlaceholderColor}
+                      multiline
+                      scrollEnabled={Platform.OS === 'web' ? undefined : false}
+                      numberOfLines={Platform.OS === 'web' ? 1 : undefined}
+                      blurOnSubmit={false}
+                      style={[styles.quoteInput, { color: bodyTextColor }]}
+                    />
+                  </View>
+                  {renderBlockToolbar()}
+                </View>
+              );
+            }
+
+            // --- IMAGEN ENRIQUECIDA (tamaño ajustable + alineación + lightbox) ---
             if (block.type === 'image') {
               const hasImage = Boolean(block.imageUrl);
+              const imgPct = block.imageWidthPercent ?? 100;
+              const imgAlign = block.imageAlign ?? 'center';
               const isLocalFallback =
                 block.imageStatus === 'local' &&
                 Boolean(block.imageUrl?.startsWith('data:image/'));
               const statusLabel =
                 block.imageStatus === 'uploading'
-                  ? 'Subiendo a Cloudflare R2...'
+                  ? 'Subiendo a R2...'
                   : block.imageStatus === 'r2'
-                    ? `R2${block.imageSizeKb ? ` · ${block.imageSizeKb} KB WebP` : ''}`
-                    : `Local${block.imageSizeKb ? ` · ${block.imageSizeKb} KB WebP` : ''}`;
+                    ? `R2${block.imageSizeKb ? ` · ${block.imageSizeKb} KB` : ''}`
+                    : `Local${block.imageSizeKb ? ` · ${block.imageSizeKb} KB` : ''}`;
 
               return (
                 <View
                   style={[
-                    styles.imageCard,
+                    styles.imageOuterAlign,
                     {
-                      backgroundColor: theme.cardElevated,
-                      borderColor: isFocused
-                        ? theme.accentPrimaryBorder
-                        : theme.glassBorder,
+                      alignItems:
+                        imgAlign === 'center' ? 'center' : 'flex-start',
                     },
                   ]}
                 >
-                  {hasImage ? (
-                    <>
-                      <Pressable
-                        onPress={() => setLightboxBlock(block)}
-                        style={styles.imagePreviewWrap}
-                      >
-                        <Image
-                          source={{ uri: block.imageUrl }}
-                          style={styles.imagePreview}
-                          resizeMode="cover"
-                        />
-                      </Pressable>
-
-                      <View style={styles.imageFooterRow}>
-                        <View
-                          style={[
-                            styles.imageStatusPill,
-                            {
-                              backgroundColor:
-                                block.imageStatus === 'r2'
-                                  ? theme.successSoft
-                                  : theme.accentPrimarySoft,
-                            },
-                          ]}
+                  <View
+                    style={[
+                      styles.imageCard,
+                      {
+                        width: `${imgPct}%`,
+                        backgroundColor: theme.cardElevated,
+                        borderColor: isFocused
+                          ? theme.accentPrimaryBorder
+                          : subtleBorder,
+                      },
+                    ]}
+                  >
+                    {hasImage ? (
+                      <>
+                        <Pressable
+                          onPress={() => {
+                            setFocusedBlockId(block.id);
+                            setLightboxBlock(block);
+                          }}
+                          style={styles.imagePreviewWrap}
                         >
-                          <Gallery
-                            size={12}
-                            color={
-                              block.imageStatus === 'r2'
-                                ? theme.success
-                                : theme.accentPrimaryLink
-                            }
-                          />
-                          <Text
+                          <Image
+                            source={{ uri: block.imageUrl }}
                             style={[
-                              styles.imageStatusText,
-                              {
-                                color:
-                                  block.imageStatus === 'r2'
-                                    ? theme.success
-                                    : theme.accentPrimaryLink,
-                              },
+                              styles.imagePreview,
+                              imgPct === 45 && { height: 156 },
+                              imgPct === 70 && { height: 210 },
+                              imgPct === 100 && { height: 260 },
                             ]}
-                          >
-                            {statusLabel}
-                          </Text>
-                        </View>
+                            resizeMode="cover"
+                          />
+                        </Pressable>
 
-                        <View style={styles.imageActionsRight}>
-                          {isLocalFallback ? (
-                            <Pressable
-                              onPress={() => void handleRetryUploadToR2(block)}
+                        <View style={styles.imageFooterRow}>
+                          <View style={styles.imageLeftPills}>
+                            <View
                               style={[
-                                styles.retryR2Btn,
+                                styles.imageStatusPill,
                                 {
-                                  backgroundColor: theme.pillBg,
-                                  borderColor: theme.glassBorder,
+                                  backgroundColor:
+                                    block.imageStatus === 'r2'
+                                      ? theme.successSoft
+                                      : theme.accentPrimarySoft,
                                 },
                               ]}
                             >
-                              <CloudUpload size={12} color={theme.textPrimary} />
+                              <Gallery
+                                size={11}
+                                color={
+                                  block.imageStatus === 'r2'
+                                    ? theme.success
+                                    : theme.accentPrimaryLink
+                                }
+                              />
                               <Text
                                 style={[
-                                  styles.retryR2Text,
+                                  styles.imageStatusText,
+                                  {
+                                    color:
+                                      block.imageStatus === 'r2'
+                                        ? theme.success
+                                        : theme.accentPrimaryLink,
+                                  },
+                                ]}
+                              >
+                                {statusLabel}
+                              </Text>
+                            </View>
+
+                            {/* Controles de ancho 45% / 70% / 100% */}
+                            <View style={styles.sizeStepsRow}>
+                              {IMAGE_WIDTH_STEPS.map((pct) => {
+                                const active = imgPct === pct;
+                                return (
+                                  <Pressable
+                                    key={pct}
+                                    onPress={() =>
+                                      updateBlockAt(index, {
+                                        imageWidthPercent: pct,
+                                      })
+                                    }
+                                    style={[
+                                      styles.sizeStepBtn,
+                                      {
+                                        backgroundColor: active
+                                          ? theme.accentPrimarySoft
+                                          : theme.pillBg,
+                                      },
+                                    ]}
+                                  >
+                                    <Text
+                                      style={[
+                                        styles.sizeStepText,
+                                        {
+                                          color: active
+                                            ? theme.accentPrimaryLink
+                                            : theme.textMuted,
+                                        },
+                                      ]}
+                                    >
+                                      {pct}%
+                                    </Text>
+                                  </Pressable>
+                                );
+                              })}
+                              <Pressable
+                                onPress={() =>
+                                  updateBlockAt(index, {
+                                    imageAlign:
+                                      imgAlign === 'center' ? 'left' : 'center',
+                                  })
+                                }
+                                style={[
+                                  styles.sizeStepBtn,
+                                  { backgroundColor: theme.pillBg },
+                                ]}
+                              >
+                                <Text
+                                  style={[
+                                    styles.sizeStepText,
+                                    { color: theme.textMuted },
+                                  ]}
+                                >
+                                  {imgAlign === 'center' ? 'Centro' : 'Izq'}
+                                </Text>
+                              </Pressable>
+                            </View>
+                          </View>
+
+                          <View style={styles.imageActionsRight}>
+                            {isLocalFallback ? (
+                              <Pressable
+                                onPress={() => void handleRetryUploadToR2(block)}
+                                style={[
+                                  styles.retryR2Btn,
+                                  {
+                                    backgroundColor: theme.pillBg,
+                                    borderColor: subtleBorder,
+                                  },
+                                ]}
+                              >
+                                <CloudUpload size={11} color={theme.textPrimary} />
+                                <Text
+                                  style={[
+                                    styles.retryR2Text,
+                                    { color: theme.textPrimary },
+                                  ]}
+                                >
+                                  R2
+                                </Text>
+                              </Pressable>
+                            ) : null}
+
+                            <Pressable
+                              onPress={() =>
+                                void handlePickAndUploadImageForBlock(
+                                  block.id,
+                                  'gallery'
+                                )
+                              }
+                              style={[
+                                styles.miniToolBtn,
+                                { backgroundColor: theme.pillBg },
+                              ]}
+                            >
+                              <GalleryAdd size={12} color={theme.textSecondary} />
+                            </Pressable>
+
+                            <Pressable
+                              onPress={() => removeBlockAt(index)}
+                              style={[
+                                styles.miniToolBtn,
+                                { backgroundColor: theme.dangerSoft },
+                              ]}
+                            >
+                              <Trash2 size={12} color={theme.danger} />
+                            </Pressable>
+                          </View>
+                        </View>
+
+                        <TextInput
+                          value={block.caption ?? block.text ?? ''}
+                          onFocus={() => setFocusedBlockId(block.id)}
+                          onChangeText={(cap) =>
+                            updateBlockAt(index, { caption: cap, text: cap })
+                          }
+                          placeholder="Pie de foto o nota sobre la imagen..."
+                          placeholderTextColor={notePlaceholderColor}
+                          style={[
+                            styles.captionInput,
+                            { color: theme.textSecondary },
+                          ]}
+                        />
+                      </>
+                    ) : (
+                      <View style={styles.imagePickEmpty}>
+                        <Gallery size={22} color={theme.accentPrimaryLink} />
+                        <Text
+                          style={[
+                            styles.imagePickTitle,
+                            { color: theme.textPrimary },
+                          ]}
+                        >
+                          Adjuntar imagen comprimida (~80 KB WebP)
+                        </Text>
+                        <View style={styles.imagePickButtons}>
+                          <Pressable
+                            onPress={() =>
+                              void handlePickAndUploadImageForBlock(
+                                block.id,
+                                'gallery'
+                              )
+                            }
+                            style={[
+                              styles.imagePickBtn,
+                              { backgroundColor: theme.accentPrimary },
+                            ]}
+                          >
+                            <GalleryAdd size={14} color="#FFFFFF" />
+                            <Text style={styles.imagePickBtnText}>Galería</Text>
+                          </Pressable>
+
+                          {Platform.OS !== 'web' ? (
+                            <Pressable
+                              onPress={() =>
+                                void handlePickAndUploadImageForBlock(
+                                  block.id,
+                                  'camera'
+                                )
+                              }
+                              style={[
+                                styles.imagePickBtnOutline,
+                                {
+                                  backgroundColor: theme.pillBg,
+                                  borderColor: subtleBorder,
+                                },
+                              ]}
+                            >
+                              <Camera size={14} color={theme.textPrimary} />
+                              <Text
+                                style={[
+                                  styles.imagePickOutlineText,
                                   { color: theme.textPrimary },
                                 ]}
                               >
-                                Subir R2
+                                Cámara
                               </Text>
                             </Pressable>
                           ) : null}
-
-                          <Pressable
-                            onPress={() =>
-                              void handlePickAndUploadImageForBlock(block.id, 'gallery')
-                            }
-                            style={[
-                              styles.miniToolBtn,
-                              { backgroundColor: theme.pillBg },
-                            ]}
-                          >
-                            <GalleryAdd size={12} color={theme.textSecondary} />
-                          </Pressable>
 
                           <Pressable
                             onPress={() => removeBlockAt(index)}
@@ -974,75 +1653,8 @@ export const NoteBlockEditor: React.FC<NoteBlockEditorProps> = ({
                           </Pressable>
                         </View>
                       </View>
-
-                      <TextInput
-                        value={block.caption ?? block.text ?? ''}
-                        onFocus={() => setFocusedBlockId(block.id)}
-                        onChangeText={(cap) =>
-                          updateBlockAt(index, { caption: cap, text: cap })
-                        }
-                        placeholder="Pie de foto o nota sobre la imagen..."
-                        placeholderTextColor={notePlaceholderColor}
-                        style={[styles.captionInput, { color: theme.textSecondary }]}
-                      />
-                    </>
-                  ) : (
-                    <View style={styles.imagePickEmpty}>
-                      <Gallery size={22} color={theme.accentPrimaryLink} />
-                      <Text style={[styles.imagePickTitle, { color: theme.textPrimary }]}>
-                        Adjuntar imagen comprimida (~80 KB WebP)
-                      </Text>
-                      <View style={styles.imagePickButtons}>
-                        <Pressable
-                          onPress={() =>
-                            void handlePickAndUploadImageForBlock(block.id, 'gallery')
-                          }
-                          style={[
-                            styles.imagePickBtn,
-                            { backgroundColor: theme.accentPrimary },
-                          ]}
-                        >
-                          <GalleryAdd size={14} color="#FFFFFF" />
-                          <Text style={styles.imagePickBtnText}>Galería</Text>
-                        </Pressable>
-
-                        {Platform.OS !== 'web' ? (
-                          <Pressable
-                            onPress={() =>
-                              void handlePickAndUploadImageForBlock(block.id, 'camera')
-                            }
-                            style={[
-                              styles.imagePickBtnOutline,
-                              {
-                                backgroundColor: theme.pillBg,
-                                borderColor: theme.glassBorder,
-                              },
-                            ]}
-                          >
-                            <Camera size={14} color={theme.textPrimary} />
-                            <Text
-                              style={[
-                                styles.imagePickOutlineText,
-                                { color: theme.textPrimary },
-                              ]}
-                            >
-                              Cámara
-                            </Text>
-                          </Pressable>
-                        ) : null}
-
-                        <Pressable
-                          onPress={() => removeBlockAt(index)}
-                          style={[
-                            styles.miniToolBtn,
-                            { backgroundColor: theme.dangerSoft },
-                          ]}
-                        >
-                          <Trash2 size={12} color={theme.danger} />
-                        </Pressable>
-                      </View>
-                    </View>
-                  )}
+                    )}
+                  </View>
                 </View>
               );
             }
@@ -1054,7 +1666,7 @@ export const NoteBlockEditor: React.FC<NoteBlockEditorProps> = ({
                   style={styles.dividerRow}
                 >
                   <View
-                    style={[styles.dividerLine, { backgroundColor: theme.divider }]}
+                    style={[styles.dividerLine, { backgroundColor: subtleBorder }]}
                   />
                   {isFocused ? (
                     <Pressable
@@ -1079,7 +1691,7 @@ export const NoteBlockEditor: React.FC<NoteBlockEditorProps> = ({
                   style={[
                     styles.codeCard,
                     {
-                      backgroundColor: isDark ? '#0D0F13' : '#14161A',
+                      backgroundColor: isDark ? '#0D0F13' : '#161920',
                       borderColor: isFocused
                         ? theme.accentPrimaryBorder
                         : theme.glassBorderStrong,
@@ -1295,12 +1907,14 @@ export const NoteBlockEditor: React.FC<NoteBlockEditorProps> = ({
                   ? 'Subtítulo H2'
                   : block.type === 'h3'
                     ? 'Sección H3'
-                    : index === 0
-                      ? 'Escribe ideas, checklists o documentación...'
-                      : 'Escribe o presiona / para comandos...';
+                    : nested
+                      ? 'Escribe aquí o usa /...'
+                      : index === 0
+                        ? 'Escribe ideas, o presiona "/" para insertar bloques, tablas o vistas...'
+                        : 'Escribe o presiona "/" para comandos...';
 
             return (
-              <View style={styles.blockWrap}>
+              <View style={[styles.blockWrap, blockTintStyle]}>
                 <TextInput
                   ref={(el) => {
                     inputRefs.current[block.id] = el;
@@ -1319,6 +1933,7 @@ export const NoteBlockEditor: React.FC<NoteBlockEditorProps> = ({
                   style={[typographyStyle, { color: bodyTextColor }]}
                 />
 
+                {/* Menú Slash Categorizado estilo Notion */}
                 {showSlashMenu && slashCommands.length > 0 ? (
                   <View
                     style={[
@@ -1329,38 +1944,133 @@ export const NoteBlockEditor: React.FC<NoteBlockEditorProps> = ({
                       },
                     ]}
                   >
-                    <Text style={[styles.slashMenuTitle, { color: theme.textMuted }]}>
-                      INSERTAR BLOQUE
+                    {SLASH_COMMAND_CATEGORIES.map((cat) => {
+                      const items = slashCommands.filter(
+                        (c) => c.category === cat.id
+                      );
+                      if (items.length === 0) return null;
+                      return (
+                        <View key={cat.id} style={styles.slashCategoryGroup}>
+                          <Text
+                            style={[
+                              styles.slashMenuTitle,
+                              { color: theme.textMuted },
+                            ]}
+                          >
+                            {cat.label.toUpperCase()}
+                          </Text>
+                          {items.map((cmd) => (
+                            <Pressable
+                              key={cmd.id}
+                              onPress={() => handleSlashSelect(index, cmd)}
+                              style={({ pressed }) => [
+                                styles.slashMenuItem,
+                                pressed && { backgroundColor: theme.hoverBg },
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.slashMenuCmd,
+                                  { color: theme.accentPrimaryLink },
+                                ]}
+                              >
+                                {cmd.slash}
+                              </Text>
+                              <Text
+                                style={[
+                                  styles.slashMenuLabel,
+                                  { color: theme.textPrimary },
+                                ]}
+                              >
+                                {cmd.label}
+                              </Text>
+                              <Text
+                                style={[
+                                  styles.slashMenuHint,
+                                  { color: theme.textMuted },
+                                ]}
+                                numberOfLines={1}
+                              >
+                                {cmd.hint}
+                              </Text>
+                            </Pressable>
+                          ))}
+                        </View>
+                      );
+                    })}
+                  </View>
+                ) : null}
+
+                {/* Menú [[Página]] Autocompletado */}
+                {showWikiLinkMenu ? (
+                  <View
+                    style={[
+                      styles.slashMenu,
+                      {
+                        backgroundColor: theme.cardElevated,
+                        borderColor: theme.glassBorderStrong,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[styles.slashMenuTitle, { color: theme.textMuted }]}
+                    >
+                      ENLAZAR PÁGINA
                     </Text>
-                    {slashCommands.map((cmd) => (
+                    {wikiCandidates.map((p) => (
                       <Pressable
-                        key={cmd.type}
-                        onPress={() => handleSlashSelect(index, cmd.type)}
+                        key={p.id}
+                        onPress={() =>
+                          handleConvertParagraphToPageLink(index, p)
+                        }
                         style={({ pressed }) => [
                           styles.slashMenuItem,
                           pressed && { backgroundColor: theme.hoverBg },
                         ]}
                       >
+                        <NotePageIcon
+                          page={p}
+                          size={15}
+                          defaultColor={theme.textSecondary}
+                        />
                         <Text
                           style={[
-                            styles.slashMenuCmd,
-                            { color: theme.accentPrimaryLink },
+                            styles.slashMenuLabel,
+                            { color: theme.textPrimary },
                           ]}
+                          numberOfLines={1}
                         >
-                          {cmd.slash}
-                        </Text>
-                        <Text
-                          style={[styles.slashMenuLabel, { color: theme.textPrimary }]}
-                        >
-                          {cmd.label}
-                        </Text>
-                        <Text
-                          style={[styles.slashMenuHint, { color: theme.textMuted }]}
-                        >
-                          {cmd.hint}
+                          {getNoteDisplayTitle(p)}
                         </Text>
                       </Pressable>
                     ))}
+                    {onCreateSubpageInline ? (
+                      <Pressable
+                        onPress={() => {
+                          const created = onCreateSubpageInline(
+                            wikiQuery || 'Nueva Subpágina'
+                          );
+                          if (created) {
+                            handleConvertParagraphToPageLink(index, created);
+                          }
+                        }}
+                        style={({ pressed }) => [
+                          styles.slashMenuItem,
+                          pressed && { backgroundColor: theme.hoverBg },
+                        ]}
+                      >
+                        <DocumentAdd size={15} color={theme.accentPrimaryLink} />
+                        <Text
+                          style={[
+                            styles.slashMenuLabel,
+                            { color: theme.accentPrimaryLink },
+                          ]}
+                        >
+                          Crear subpágina{' '}
+                          {wikiQuery ? `"${wikiQuery}"` : 'nueva'}
+                        </Text>
+                      </Pressable>
+                    ) : null}
                   </View>
                 ) : null}
 
@@ -1428,53 +2138,55 @@ export const NoteBlockEditor: React.FC<NoteBlockEditorProps> = ({
         })}
       </View>
 
-      {/* Barra inferior rápida + Bloque */}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={[
-          styles.addBarRow,
-          { borderTopColor: theme.divider },
-        ]}
-      >
-        <View style={styles.addBarPrefix}>
-          <Plus size={12} color={theme.accentPrimaryLink} strokeWidth={2.2} />
-          <Text style={[styles.addBarLabel, { color: theme.textMuted }]}>
-            Bloque:
-          </Text>
-        </View>
-        {QUICK_ADD_BUTTONS.map((btn) => (
-          <Pressable
-            key={btn.type}
-            onPress={() => {
-              const targetIdx =
-                activeBlockIndex >= 0 ? activeBlockIndex : blocks.length - 1;
-              if (btn.type === 'image') {
-                void handleInsertImageAfter(targetIdx, 'gallery');
-              } else {
-                insertBlockAfter(targetIdx, btn.type);
-              }
-            }}
-            style={({ pressed }) => [
-              styles.addBarChip,
-              {
-                backgroundColor: theme.pillBg,
-                borderColor: theme.glassBorder,
-                opacity: pressed ? 0.78 : 1,
-              },
-            ]}
-          >
-            {btn.type === 'divider' ? (
-              <Minus size={12} color={theme.textSecondary} strokeWidth={2} />
-            ) : btn.type === 'image' ? (
-              <GalleryAdd size={12} color={theme.accentPrimaryLink} />
-            ) : null}
-            <Text style={[styles.addBarChipText, { color: theme.textPrimary }]}>
-              {btn.label}
+      {/* Barra inferior rápida + Bloque (solo en editor raíz) */}
+      {!nested ? (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={[
+            styles.addBarRow,
+            { borderTopColor: subtleBorder },
+          ]}
+        >
+          <View style={styles.addBarPrefix}>
+            <Plus size={12} color={theme.accentPrimaryLink} strokeWidth={2.2} />
+            <Text style={[styles.addBarLabel, { color: theme.textMuted }]}>
+              Insertar:
             </Text>
-          </Pressable>
-        ))}
-      </ScrollView>
+          </View>
+          {quickCommands.map((cmd) => (
+            <Pressable
+              key={cmd.id}
+              onPress={() => {
+                const targetIdx =
+                  activeBlockIndex >= 0 ? activeBlockIndex : blocks.length - 1;
+                if (cmd.type === 'image') {
+                  void handleInsertImageAfter(targetIdx, 'gallery');
+                } else {
+                  insertCommandAfter(targetIdx, cmd);
+                }
+              }}
+              style={({ pressed }) => [
+                styles.addBarChip,
+                {
+                  backgroundColor: theme.pillBg,
+                  borderColor: subtleBorder,
+                  opacity: pressed ? 0.78 : 1,
+                },
+              ]}
+            >
+              {cmd.type === 'divider' ? (
+                <Minus size={11} color={theme.textSecondary} strokeWidth={2} />
+              ) : cmd.type === 'image' || cmd.type === 'gallery' ? (
+                <GalleryAdd size={11} color={theme.accentPrimaryLink} />
+              ) : null}
+              <Text style={[styles.addBarChipText, { color: theme.textPrimary }]}>
+                {cmd.label}
+              </Text>
+            </Pressable>
+          ))}
+        </ScrollView>
+      ) : null}
 
       {/* Visor Lightbox de Imagen a pantalla completa */}
       <Modal
@@ -1493,7 +2205,9 @@ export const NoteBlockEditor: React.FC<NoteBlockEditorProps> = ({
           >
             <View style={styles.lightboxTopBar}>
               <Text style={styles.lightboxMeta}>
-                {lightboxBlock?.imageStatus === 'r2' ? 'Cloudflare R2' : 'Copia Local'}
+                {lightboxBlock?.imageStatus === 'r2'
+                  ? 'Cloudflare R2'
+                  : 'Copia Local'}
                 {lightboxBlock?.imageSizeKb
                   ? ` · ${lightboxBlock.imageSizeKb} KB WebP`
                   : ''}
@@ -1524,21 +2238,20 @@ export const NoteBlockEditor: React.FC<NoteBlockEditorProps> = ({
 
 const styles = StyleSheet.create({
   container: {
-    gap: spacing.md,
+    gap: 12,
   },
-  hintsStrip: {
-    paddingHorizontal: 11,
-    paddingVertical: 7,
-    borderRadius: radii.md,
-    borderWidth: 1,
+  containerNested: {
+    gap: 6,
+  },
+  hintsRow: {
+    paddingVertical: 2,
   },
   hintText: {
-    fontSize: 11,
+    fontSize: 11.5,
     lineHeight: 16,
-    ...typography.caption,
   },
   hintCode: {
-    ...typography.bodySemiBold,
+    fontWeight: '700',
   },
   blocksList: {
     gap: 8,
@@ -1552,31 +2265,130 @@ const styles = StyleSheet.create({
   },
   h1Input: {
     minWidth: 0,
-    fontSize: 22,
-    lineHeight: 28,
+    fontSize: 24,
+    lineHeight: 31,
     paddingVertical: 4,
     ...typography.docTitle,
   },
   h2Input: {
     minWidth: 0,
-    fontSize: 18,
-    lineHeight: 24,
+    fontSize: 19,
+    lineHeight: 26,
     paddingVertical: 3,
     ...typography.heading2,
   },
   h3Input: {
     minWidth: 0,
-    fontSize: Platform.OS === 'web' ? 16 : 15,
-    lineHeight: 21,
+    fontSize: Platform.OS === 'web' ? 16.5 : 15.5,
+    lineHeight: 22,
     paddingVertical: 2,
     ...typography.heading3,
   },
   paragraphInput: {
     minWidth: 0,
-    fontSize: Platform.OS === 'web' ? 16 : 15,
+    fontSize: Platform.OS === 'web' ? 15.5 : 15,
     lineHeight: 24,
     paddingVertical: 3,
     ...typography.body,
+  },
+  quoteBox: {
+    borderLeftWidth: 3,
+    paddingLeft: 13,
+    paddingVertical: 3,
+  },
+  quoteInput: {
+    minWidth: 0,
+    fontSize: Platform.OS === 'web' ? 15.5 : 15,
+    lineHeight: 23,
+    fontStyle: 'italic',
+  },
+  toggleBox: {
+    gap: 6,
+    paddingVertical: 2,
+  },
+  toggleHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+  },
+  toggleChevronBtn: {
+    width: 22,
+    height: 22,
+    borderRadius: 6,
+    marginTop: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  toggleTitleInput: {
+    flex: 1,
+    minWidth: 0,
+    fontSize: 15,
+    lineHeight: 22,
+    fontWeight: '600',
+    paddingVertical: 1,
+  },
+  toggleChildrenWrap: {
+    marginLeft: 10,
+    paddingLeft: 14,
+    borderLeftWidth: 1.5,
+    paddingVertical: 2,
+  },
+  columnsShell: {
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 10,
+    gap: 8,
+  },
+  columnsHeaderBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  columnsTag: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  columnsHeaderActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  colSwitchBtn: {
+    paddingHorizontal: 8,
+    paddingVertical: 3.5,
+    borderRadius: radii.pill,
+  },
+  colSwitchText: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  columnsGrid: {
+    gap: 10,
+  },
+  columnsGridRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+  },
+  columnPane: {
+    borderRadius: 10,
+    borderWidth: 1,
+    padding: 10,
+    gap: 6,
+  },
+  columnPaneWide: {
+    flex: 1,
+    minWidth: 0,
+  },
+  colAddBlockBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingTop: 4,
+  },
+  colAddBlockText: {
+    fontSize: 11,
+    fontWeight: '500',
   },
   checklistRow: {
     flexDirection: 'row',
@@ -1585,10 +2397,10 @@ const styles = StyleSheet.create({
     paddingVertical: 3,
   },
   checkboxBox: {
-    width: 21,
-    height: 21,
+    width: 20,
+    height: 20,
     marginTop: 2,
-    borderRadius: 7,
+    borderRadius: 6,
     borderCurve: 'continuous',
     borderWidth: 1.6,
     alignItems: 'center',
@@ -1597,7 +2409,7 @@ const styles = StyleSheet.create({
   checklistInput: {
     flex: 1,
     minWidth: 0,
-    fontSize: Platform.OS === 'web' ? 16 : 15,
+    fontSize: Platform.OS === 'web' ? 15.5 : 15,
     lineHeight: 23,
     paddingVertical: 0,
     ...typography.body,
@@ -1609,15 +2421,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: 10,
-    borderRadius: radii.lg,
+    borderRadius: 12,
     borderWidth: 1,
     padding: 12,
   },
   calloutIconBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: radii.squircle,
-    borderCurve: 'continuous',
+    width: 30,
+    height: 30,
+    borderRadius: 8,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1638,13 +2449,13 @@ const styles = StyleSheet.create({
   },
   calloutInput: {
     minWidth: 0,
-    fontSize: Platform.OS === 'web' ? 16 : 14,
+    fontSize: Platform.OS === 'web' ? 15 : 14,
     lineHeight: 21,
     paddingVertical: 2,
     ...typography.bodyMedium,
   },
   codeCard: {
-    borderRadius: radii.lg,
+    borderRadius: 12,
     borderWidth: 1,
     padding: 12,
     gap: 8,
@@ -1662,9 +2473,9 @@ const styles = StyleSheet.create({
   },
   codeLangInput: {
     color: '#949AA6',
-    fontSize: Platform.OS === 'web' ? 16 : 11,
+    fontSize: Platform.OS === 'web' ? 13 : 11,
     fontWeight: '700',
-    minWidth: Platform.OS === 'web' ? 56 : 42,
+    minWidth: 46,
     paddingVertical: 0,
   },
   codeHeaderRight: {
@@ -1690,68 +2501,90 @@ const styles = StyleSheet.create({
   codeInput: {
     minWidth: 0,
     color: '#F5F7FA',
-    fontSize: Platform.OS === 'web' ? 16 : 13,
+    fontSize: Platform.OS === 'web' ? 13.5 : 13,
     lineHeight: 20,
     minHeight: 54,
     paddingVertical: 2,
   },
+  imageOuterAlign: {
+    width: '100%',
+  },
   imageCard: {
-    borderRadius: radii.lg,
+    borderRadius: 12,
     borderWidth: 1,
-    padding: 10,
+    padding: 9,
     gap: 8,
   },
   imagePreviewWrap: {
     width: '100%',
-    borderRadius: radii.md,
+    borderRadius: 9,
     overflow: 'hidden',
   },
   imagePreview: {
     width: '100%',
-    height: 220,
-    borderRadius: radii.md,
+    height: 240,
+    borderRadius: 9,
   },
   imageFooterRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: spacing.xs,
+    gap: 6,
+  },
+  imageLeftPills: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 6,
+  },
+  sizeStepsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  sizeStepBtn: {
+    paddingHorizontal: 6,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  sizeStepText: {
+    fontSize: 10.5,
+    fontWeight: '600',
   },
   imageStatusPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 9,
-    paddingVertical: 4,
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3.5,
     borderRadius: radii.pill,
   },
   imageStatusText: {
-    fontSize: 11,
+    fontSize: 10.5,
     fontWeight: '700',
-    fontVariant: ['tabular-nums'],
   },
   imageActionsRight: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 5,
   },
   retryR2Btn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 9,
+    gap: 4,
+    paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: radii.pill,
     borderWidth: 1,
   },
   retryR2Text: {
-    fontSize: 11,
+    fontSize: 10.5,
     fontWeight: '700',
   },
   captionInput: {
     minWidth: 0,
-    fontSize: Platform.OS === 'web' ? 16 : 12,
+    fontSize: Platform.OS === 'web' ? 13 : 12,
     paddingVertical: 2,
     ...typography.caption,
   },
@@ -1809,10 +2642,22 @@ const styles = StyleSheet.create({
   },
   blockToolbarRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: spacing.xs,
+    gap: 6,
     paddingTop: 2,
+  },
+  colorDotsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  colorDotBtn: {
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    borderWidth: 1.5,
   },
   linkedPill: {
     flexDirection: 'row',
@@ -1855,38 +2700,43 @@ const styles = StyleSheet.create({
   },
   slashMenu: {
     borderWidth: 1,
-    borderRadius: radii.md,
-    padding: 6,
-    gap: 2,
+    borderRadius: 12,
+    padding: 8,
+    gap: 8,
     marginTop: 4,
+    maxHeight: 340,
+  },
+  slashCategoryGroup: {
+    gap: 2,
   },
   slashMenuTitle: {
-    fontSize: 9,
+    fontSize: 9.5,
     fontWeight: '800',
     letterSpacing: 0.8,
     paddingHorizontal: 8,
-    paddingVertical: 3,
+    paddingVertical: 2,
   },
   slashMenuItem: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
     paddingHorizontal: 8,
-    paddingVertical: 7,
+    paddingVertical: 6.5,
     borderRadius: 8,
   },
   slashMenuCmd: {
     fontSize: 11,
     fontWeight: '700',
-    width: 62,
+    width: 82,
   },
   slashMenuLabel: {
-    fontSize: 12,
-    fontWeight: '700',
+    fontSize: 12.5,
+    fontWeight: '600',
     flex: 1,
   },
   slashMenuHint: {
     fontSize: 11,
+    maxWidth: 180,
   },
   swipeHoyAction: {
     borderRadius: radii.md,
@@ -1928,8 +2778,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   addBarChipText: {
-    fontSize: 11,
-    ...typography.bodyMedium,
+    fontSize: 11.5,
+    fontWeight: '500',
   },
   lightboxBackdrop: {
     flex: 1,

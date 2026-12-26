@@ -57,23 +57,94 @@ export function normalizeSearchText(input: string): string {
     .trim();
 }
 
+function extractPlainTextFromBlockList(list: unknown[]): string[] {
+  const chunks: string[] = [];
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    if (typeof rec.text === 'string' && rec.text.trim()) chunks.push(rec.text);
+    if (typeof rec.content === 'string' && rec.content.trim()) chunks.push(rec.content);
+    if (typeof rec.caption === 'string' && rec.caption.trim()) chunks.push(rec.caption);
+    if (typeof rec.linkedPageTitle === 'string' && rec.linkedPageTitle.trim()) {
+      chunks.push(rec.linkedPageTitle);
+    }
+    if (Array.isArray(rec.children)) {
+      chunks.push(...extractPlainTextFromBlockList(rec.children));
+    }
+    if (Array.isArray(rec.columns)) {
+      for (const col of rec.columns) {
+        if (Array.isArray(col)) {
+          chunks.push(...extractPlainTextFromBlockList(col));
+        }
+      }
+    }
+    if (Array.isArray(rec.tableRows)) {
+      for (const row of rec.tableRows) {
+        if (Array.isArray(row)) {
+          chunks.push(row.filter((c): c is string => typeof c === 'string').join(' '));
+        }
+      }
+    }
+    if (Array.isArray(rec.galleryItems)) {
+      for (const g of rec.galleryItems) {
+        if (g && typeof g === 'object' && typeof (g as { caption?: unknown }).caption === 'string') {
+          chunks.push((g as { caption: string }).caption);
+        }
+      }
+    }
+    if (rec.database && typeof rec.database === 'object') {
+      const db = rec.database as {
+        title?: unknown;
+        rows?: Array<{ title?: unknown; values?: Record<string, unknown> }>;
+      };
+      if (typeof db.title === 'string') chunks.push(db.title);
+      if (Array.isArray(db.rows)) {
+        for (const r of db.rows) {
+          if (typeof r?.title === 'string') chunks.push(r.title);
+          if (r?.values && typeof r.values === 'object') {
+            for (const v of Object.values(r.values)) {
+              if (typeof v === 'string' && v.trim()) chunks.push(v);
+              else if (Array.isArray(v)) {
+                chunks.push(v.filter((x): x is string => typeof x === 'string').join(' '));
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  return chunks;
+}
+
 export function extractPlainTextFromBlocksJson(blocksJson?: string | null): string {
   if (!blocksJson) return '';
   try {
     const parsed = JSON.parse(blocksJson) as unknown;
-    if (!Array.isArray(parsed)) return '';
-    return parsed
-      .map((item) => {
-        if (!item || typeof item !== 'object') return '';
-        const rec = item as Record<string, unknown>;
-        const chunks: string[] = [];
-        if (typeof rec.text === 'string') chunks.push(rec.text);
-        if (typeof rec.content === 'string') chunks.push(rec.content);
-        if (typeof rec.caption === 'string') chunks.push(rec.caption);
-        return chunks.join(' ');
-      })
-      .filter(Boolean)
-      .join('\n');
+    if (Array.isArray(parsed)) {
+      return extractPlainTextFromBlockList(parsed).filter(Boolean).join('\n');
+    }
+    if (parsed && typeof parsed === 'object') {
+      const env = parsed as {
+        version?: unknown;
+        meta?: { properties?: Array<{ name?: unknown; value?: unknown }> };
+        blocks?: unknown;
+      };
+      const parts: string[] = [];
+      if (Array.isArray(env.meta?.properties)) {
+        for (const prop of env.meta.properties) {
+          if (typeof prop?.name === 'string') parts.push(prop.name);
+          if (typeof prop?.value === 'string') parts.push(prop.value);
+          else if (Array.isArray(prop?.value)) {
+            parts.push(prop.value.filter((x): x is string => typeof x === 'string').join(' '));
+          }
+        }
+      }
+      if (Array.isArray(env.blocks)) {
+        parts.push(...extractPlainTextFromBlockList(env.blocks));
+      }
+      return parts.filter(Boolean).join('\n');
+    }
+    return '';
   } catch {
     return '';
   }
