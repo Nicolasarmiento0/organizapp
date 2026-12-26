@@ -26,7 +26,7 @@ const PROFILE_LIMITS: Record<
   { maxEdge: number; maxBytes: number }
 > = {
   inline: { maxEdge: 1280, maxBytes: 85 * 1024 },
-  cover: { maxEdge: 1600, maxBytes: 150 * 1024 },
+  cover: { maxEdge: 1440, maxBytes: 110 * 1024 },
   icon: { maxEdge: 256, maxBytes: 30 * 1024 },
 };
 

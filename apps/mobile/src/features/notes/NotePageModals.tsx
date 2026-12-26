@@ -62,10 +62,12 @@ import {
 
 export interface NoteIconPickerModalProps {
   visible: boolean;
+  title?: string;
   currentIcon: string;
   currentIconStyle?: NotePageIconStyle | null;
   onSelectIcon: (iconName: string) => void;
   onSelectIconStyle?: (style: NotePageIconStyle) => void;
+  onRemoveIcon?: () => void;
   onClose: () => void;
 }
 
@@ -79,10 +81,12 @@ function normalizeIconSearch(value: string): string {
 
 export const NoteIconPickerModal: React.FC<NoteIconPickerModalProps> = ({
   visible,
+  title = 'Icono de la página',
   currentIcon,
   currentIconStyle,
   onSelectIcon,
   onSelectIconStyle,
+  onRemoveIcon,
   onClose,
 }) => {
   const { theme } = useTheme();
@@ -165,7 +169,7 @@ export const NoteIconPickerModal: React.FC<NoteIconPickerModalProps> = ({
           <LiquidGlassCard variant="floating" style={[styles.card, shadows.floatingDock]}>
             <View style={styles.headerRow}>
               <Text style={[styles.title, { color: theme.textPrimary }]}>
-                Icono de la página
+                {title}
               </Text>
               <Pressable onPress={onClose} hitSlop={8}>
                 <X size={18} color={theme.textSecondary} strokeWidth={2} />
@@ -515,6 +519,21 @@ export const NoteIconPickerModal: React.FC<NoteIconPickerModalProps> = ({
                 </View>
               </View>
             )}
+
+            {onRemoveIcon && currentIconStyle ? (
+              <Pressable
+                onPress={() => {
+                  onRemoveIcon();
+                  onClose();
+                }}
+                style={[styles.removeIconFooterBtn, { borderTopColor: theme.divider }]}
+              >
+                <Trash2 size={13} color={theme.danger} />
+                <Text style={[styles.removeIconFooterText, { color: theme.danger }]}>
+                  Quitar ícono
+                </Text>
+              </Pressable>
+            ) : null}
           </LiquidGlassCard>
         </Pressable>
       </Pressable>
@@ -1323,5 +1342,18 @@ const styles = StyleSheet.create({
     fontSize: 13,
     textAlign: 'center',
     paddingVertical: spacing.lg,
+  },
+  removeIconFooterBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    marginTop: spacing.sm,
+    paddingTop: spacing.sm,
+    borderTopWidth: 1,
+  },
+  removeIconFooterText: {
+    fontSize: 12.5,
+    fontWeight: '600',
   },
 });

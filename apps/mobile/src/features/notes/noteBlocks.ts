@@ -9,6 +9,7 @@ import {
   isNoteDocumentV2,
   serializeDocumentV2Json,
   type NoteBlockColorId,
+  type NotePageIconStyle,
   type NotePageMeta,
 } from './noteDocument';
 
@@ -66,6 +67,7 @@ export interface NoteBlock {
   tone?: CalloutTone;
   language?: string;
   blockColor?: NoteBlockColorId;
+  iconStyle?: NotePageIconStyle | null;
   linkedTaskId?: string | null;
   imageUrl?: string;
   imageKey?: string;
@@ -76,6 +78,7 @@ export interface NoteBlock {
   caption?: string;
   galleryItems?: NoteGalleryItem[];
   isOpen?: boolean;
+  isCollapsed?: boolean;
   children?: NoteBlock[];
   columns?: NoteBlock[][];
   tableRows?: string[][];
@@ -184,6 +187,7 @@ export function createBlock(
     tone: type === 'callout' ? partial.tone ?? 'idea' : partial.tone,
     language: type === 'code' ? partial.language ?? 'ts' : partial.language,
     blockColor: partial.blockColor,
+    iconStyle: partial.iconStyle ?? undefined,
     linkedTaskId: partial.linkedTaskId ?? null,
     imageUrl: partial.imageUrl,
     imageKey: partial.imageKey,
@@ -194,6 +198,10 @@ export function createBlock(
     imageAlign:
       type === 'image' ? (partial.imageAlign ?? 'center') : partial.imageAlign,
     caption: partial.caption,
+    isCollapsed:
+      type === 'h1' || type === 'h2' || type === 'h3'
+        ? Boolean(partial.isCollapsed)
+        : partial.isCollapsed,
   };
 
   if (type === 'gallery') {
@@ -829,6 +837,34 @@ export function detectLiveMarkdownShortcut(
   }
 
   return null;
+}
+
+export function getHeadingRank(type: NoteBlockType): 1 | 2 | 3 | null {
+  if (type === 'h1') return 1;
+  if (type === 'h2') return 2;
+  if (type === 'h3') return 3;
+  return null;
+}
+
+/**
+ * Devuelve el índice exclusivo donde termina la sección controlada por un título H1/H2/H3.
+ * Un H1 agrupa todo hasta el siguiente H1; H2 hasta el siguiente H1/H2; H3 hasta el siguiente H1/H2/H3.
+ */
+export function getHeadingSectionEndIndex(
+  blocks: NoteBlock[],
+  headingIndex: number
+): number {
+  const rank = getHeadingRank(blocks[headingIndex]?.type ?? 'paragraph');
+  if (!rank) return headingIndex + 1;
+  let end = headingIndex + 1;
+  while (end < blocks.length) {
+    const nextRank = getHeadingRank(blocks[end]!.type);
+    if (nextRank !== null && nextRank <= rank) {
+      break;
+    }
+    end += 1;
+  }
+  return end;
 }
 
 export function computeChecklistProgress(blocks: NoteBlock[]): {

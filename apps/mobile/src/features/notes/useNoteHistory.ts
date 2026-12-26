@@ -63,6 +63,7 @@ function areBlocksEqual(a: NoteBlock, b: NoteBlock): boolean {
     a.imageAlign !== b.imageAlign ||
     a.caption !== b.caption ||
     a.isOpen !== b.isOpen ||
+    a.isCollapsed !== b.isCollapsed ||
     a.linkedPageId !== b.linkedPageId ||
     a.linkedPageTitle !== b.linkedPageTitle ||
     a.tableHeader !== b.tableHeader
@@ -71,6 +72,8 @@ function areBlocksEqual(a: NoteBlock, b: NoteBlock): boolean {
   }
 
   if (
+    a.iconStyle ||
+    b.iconStyle ||
     a.children ||
     b.children ||
     a.columns ||

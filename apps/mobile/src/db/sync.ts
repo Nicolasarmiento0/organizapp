@@ -158,6 +158,9 @@ export function syncWithCloudflareD1(options?: SyncOptions): Promise<boolean> {
         lastSyncedAt,
         changes: dirtyChangeset,
       };
+      const bodyString = JSON.stringify(payload);
+      // Los navegadores rechazan fetch({ keepalive: true }) si el cuerpo supera ~64 KB (ej. notas con portadas/imágenes WebP)
+      const useKeepalive = Boolean(options?.keepalive) && bodyString.length < 60_000;
 
       const response = await fetch(`${API_BASE_URL}/api/sync`, {
         method: 'POST',
@@ -165,8 +168,8 @@ export function syncWithCloudflareD1(options?: SyncOptions): Promise<boolean> {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
-        keepalive: Boolean(options?.keepalive),
-        body: JSON.stringify(payload),
+        keepalive: useKeepalive,
+        body: bodyString,
       });
 
       if (response.status === 401) {

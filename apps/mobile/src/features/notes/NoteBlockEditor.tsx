@@ -17,31 +17,40 @@ import {
   ArrowDown,
   ArrowRight,
   ArrowUp,
+  Calendar,
   Camera,
   Check,
   Checklist,
+  CheckSquare,
   ChevronDown,
   ChevronRight,
   CloudUpload,
   Code,
   Copy,
   DangerTriangle,
+  Database,
   DocumentAdd,
   Gallery,
   GalleryAdd,
+  GraduationCap,
   InfoCircle,
+  LayoutGrid,
   Lightbulb,
   Link,
   ListCheck,
   Minus,
   Plus,
+  Sparkles,
   Target,
   Trash2,
   X,
 } from '../../components/icons';
 import { radii, shadows, spacing, typography } from '../../theme/tokens';
 import { useTheme } from '../../theme/ThemeContext';
-import { webModalBackdropSafeStyle } from '../../utils/webSafeArea';
+import {
+  webModalBackdropSafeStyle,
+  webVerticalScrollStyle,
+} from '../../utils/webSafeArea';
 import {
   pickAndCompressImage,
   uploadCompressedImageToR2,
@@ -50,9 +59,12 @@ import { copyTextToClipboard } from '../../utils/clipboard';
 import type { DatabaseRow } from './database/noteDatabaseTypes';
 import { NoteDatabaseBlock } from './database/NoteDatabaseBlock';
 import {
+  computeChecklistProgress,
   createBlock,
   createBlockFromSlashCommand,
   detectLiveMarkdownShortcut,
+  getHeadingRank,
+  getHeadingSectionEndIndex,
   getNextCalloutTone,
   SLASH_BLOCK_COMMANDS,
   SLASH_COMMAND_CATEGORIES,
@@ -64,6 +76,7 @@ import { NOTE_BLOCK_COLORS, type NoteBlockColorId } from './noteDocument';
 import { NoteImageGalleryBlock } from './NoteImageGalleryBlock';
 import { NoteLiveWidgetBlock } from './NoteLiveWidgetBlock';
 import { NotePageIcon } from './NotePageIcon';
+import { NoteIconPickerModal } from './NotePageModals';
 import { NotePageLinkBlock } from './NotePageLinkBlock';
 import { NoteSimpleTableBlock } from './NoteSimpleTableBlock';
 import { getNoteDisplayTitle } from './noteTree';
@@ -302,8 +315,10 @@ export const NoteBlockEditor: React.FC<NoteBlockEditorProps> = ({
   const [focusedBlockId, setFocusedBlockId] = useState<string | null>(
     nested ? null : blocks[0]?.id ?? null
   );
+  const [slashHighlightIdx, setSlashHighlightIdx] = useState(0);
   const [copiedBlockId, setCopiedBlockId] = useState<string | null>(null);
   const [lightboxBlock, setLightboxBlock] = useState<NoteBlock | null>(null);
+  const [iconPickerBlockId, setIconPickerBlockId] = useState<string | null>(null);
   const editorContainerRef = useRef<View>(null);
   const inputRefs = useRef<Record<string, TextInput | null>>({});
   const swipeableRefs = useRef<Record<string, Swipeable | null>>({});
@@ -540,10 +555,29 @@ export const NoteBlockEditor: React.FC<NoteBlockEditorProps> = ({
 
   const insertCommandAfter = (index: number, cmd: SlashBlockCommand) => {
     const created = createBlockFromSlashCommand(cmd);
+    const anchor = blocks[index];
+    const anchorRank = anchor ? getHeadingRank(anchor.type) : null;
+    const createdRank = getHeadingRank(created.type);
+
+    // Si el bloque activo es un título colapsado:
+    // - Si insertamos otro título de igual o mayor jerarquía, lo ubicamos al final de la sección colapsada.
+    // - Si insertamos contenido normal, expandimos el título automáticamente para que el nuevo bloque sea visible.
+    let insertPos = index + 1;
+    let working = blocks;
+    if (anchor && anchorRank !== null && anchor.isCollapsed) {
+      if (createdRank !== null && createdRank <= anchorRank) {
+        insertPos = getHeadingSectionEndIndex(blocks, index);
+      } else {
+        working = blocks.map((b, i) =>
+          i === index ? { ...b, isCollapsed: false } : b
+        );
+      }
+    }
+
     const next = [
-      ...blocks.slice(0, index + 1),
+      ...working.slice(0, insertPos),
       created,
-      ...blocks.slice(index + 1),
+      ...working.slice(insertPos),
     ];
     pendingFocusIdRef.current = created.id;
     setFocusedBlockId(created.id);
@@ -594,10 +628,15 @@ export const NoteBlockEditor: React.FC<NoteBlockEditorProps> = ({
     });
 
     const current = latestBlocksRef.current;
+    const expanded = current.map((b, i) =>
+      i === index && getHeadingRank(b.type) !== null && b.isCollapsed
+        ? { ...b, isCollapsed: false }
+        : b
+    );
     const next = [
-      ...current.slice(0, index + 1),
+      ...expanded.slice(0, index + 1),
       imgBlock,
-      ...current.slice(index + 1),
+      ...expanded.slice(index + 1),
     ];
     latestBlocksRef.current = next;
     setFocusedBlockId(imgBlock.id);
@@ -655,6 +694,53 @@ export const NoteBlockEditor: React.FC<NoteBlockEditorProps> = ({
   };
 
   const moveBlock = (index: number, direction: -1 | 1) => {
+    const current = blocks[index];
+    if (!current) return;
+
+    // Si es un título colapsado, mueve la sección completa (título + todo su contenido agrupado)
+    const isCollapsedHeading =
+      getHeadingRank(current.type) !== null && Boolean(current.isCollapsed);
+    if (isCollapsedHeading) {
+      const sectionEnd = getHeadingSectionEndIndex(blocks, index);
+      const sectionLen = sectionEnd - index;
+      const group = blocks.slice(index, sectionEnd);
+      const remaining = [...blocks.slice(0, index), ...blocks.slice(sectionEnd)];
+
+      if (direction === -1) {
+        if (index === 0) return;
+        // Saltar sobre el bloque anterior (o sobre toda una sección colapsada anterior si aplica)
+        let targetIdx = index - 1;
+        while (targetIdx > 0 && hiddenIndices.has(targetIdx)) {
+          targetIdx -= 1;
+        }
+        const next = [
+          ...remaining.slice(0, targetIdx),
+          ...group,
+          ...remaining.slice(targetIdx),
+        ];
+        onChangeBlocks(next);
+        return;
+      }
+
+      if (sectionEnd >= blocks.length) return;
+      // Saltar sobre el siguiente bloque visible (y si es otro título colapsado, sobre toda su sección)
+      const nextBlock = blocks[sectionEnd];
+      const nextSkipEnd =
+        nextBlock &&
+        getHeadingRank(nextBlock.type) !== null &&
+        nextBlock.isCollapsed
+          ? getHeadingSectionEndIndex(blocks, sectionEnd)
+          : sectionEnd + 1;
+      const insertAtInRemaining = Math.max(0, nextSkipEnd - sectionLen);
+      const next = [
+        ...remaining.slice(0, insertAtInRemaining),
+        ...group,
+        ...remaining.slice(insertAtInRemaining),
+      ];
+      onChangeBlocks(next);
+      return;
+    }
+
     const target = index + direction;
     if (target < 0 || target >= blocks.length) return;
     const next = [...blocks];
@@ -767,6 +853,179 @@ export const NoteBlockEditor: React.FC<NoteBlockEditorProps> = ({
     [blocks, focusedBlockId]
   );
 
+  const activeSlashState = useMemo(() => {
+    if (activeBlockIndex < 0) return null;
+    const activeBlock = blocks[activeBlockIndex];
+    if (
+      !activeBlock ||
+      activeBlock.type !== 'paragraph' ||
+      !activeBlock.text.startsWith('/') ||
+      activeBlock.text.includes('\n')
+    ) {
+      return null;
+    }
+    const query = activeBlock.text.slice(1).toLowerCase().trim();
+    const commands = SLASH_BLOCK_COMMANDS.filter((cmd) => {
+      if (nested && (cmd.type === 'columns' || cmd.type === 'database')) {
+        return false;
+      }
+      return (
+        !query ||
+        cmd.label.toLowerCase().includes(query) ||
+        cmd.slash.toLowerCase().includes(query) ||
+        cmd.hint.toLowerCase().includes(query)
+      );
+    });
+    return { index: activeBlockIndex, query, commands };
+  }, [activeBlockIndex, blocks, nested]);
+
+  useEffect(() => {
+    setSlashHighlightIdx(0);
+  }, [activeSlashState?.index, activeSlashState?.query]);
+
+  // Navegación por teclado en Web para el menú "/" (ArrowUp, ArrowDown, Enter, Escape)
+  useEffect(() => {
+    if (!activeSlashState || Platform.OS !== 'web' || typeof window === 'undefined') {
+      return undefined;
+    }
+    const handleSlashKeys = (event: KeyboardEvent) => {
+      const count = activeSlashState.commands.length;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        updateBlockAt(activeSlashState.index, { text: '' });
+      } else if (event.key === 'ArrowDown' && count > 0) {
+        event.preventDefault();
+        setSlashHighlightIdx((prev) => (prev + 1) % count);
+      } else if (event.key === 'ArrowUp' && count > 0) {
+        event.preventDefault();
+        setSlashHighlightIdx((prev) => (prev - 1 + count) % count);
+      } else if (event.key === 'Enter' && !event.shiftKey && count > 0) {
+        const picked =
+          activeSlashState.commands[
+            Math.min(slashHighlightIdx, count - 1)
+          ];
+        if (picked) {
+          event.preventDefault();
+          handleSlashSelect(activeSlashState.index, picked);
+        }
+      }
+    };
+    window.addEventListener('keydown', handleSlashKeys, true);
+    return () => window.removeEventListener('keydown', handleSlashKeys, true);
+  }, [activeSlashState, slashHighlightIdx]);
+
+  const renderSlashBadgeIcon = (cmd: SlashBlockCommand, isHighlighted: boolean) => {
+    const iconColor = isHighlighted ? theme.accentPrimaryLink : theme.textSecondary;
+    if (cmd.id === 'paragraph') {
+      return <Text style={[styles.slashGlyphText, { color: iconColor }]}>T</Text>;
+    }
+    if (cmd.id === 'h1' || cmd.id === 'h2' || cmd.id === 'h3') {
+      return (
+        <Text style={[styles.slashGlyphHeading, { color: iconColor }]}>
+          {cmd.id.toUpperCase()}
+        </Text>
+      );
+    }
+    if (cmd.id === 'quote') {
+      return <Text style={[styles.slashGlyphQuote, { color: iconColor }]}>”</Text>;
+    }
+    if (cmd.type === 'checklist') return <Checklist size={15} color={iconColor} />;
+    if (cmd.type === 'callout') return <Lightbulb size={15} color={iconColor} />;
+    if (cmd.type === 'code') return <Code size={15} color={iconColor} />;
+    if (cmd.type === 'divider') return <Minus size={15} color={iconColor} strokeWidth={2.2} />;
+    if (cmd.type === 'toggle') return <ChevronRight size={15} color={iconColor} strokeWidth={2.2} />;
+    if (cmd.type === 'columns' || cmd.type === 'table') return <LayoutGrid size={15} color={iconColor} />;
+    if (cmd.type === 'page_link') return <Link size={15} color={iconColor} strokeWidth={2} />;
+    if (cmd.type === 'image' || cmd.type === 'gallery') return <Gallery size={15} color={iconColor} />;
+    if (cmd.type === 'database') {
+      if (cmd.databaseView === 'calendar') return <Calendar size={15} color="#EA580C" />;
+      return <Database size={15} color="#EA580C" />;
+    }
+    if (cmd.type === 'live_widget') {
+      if (cmd.liveWidgetKind === 'university_board' || cmd.liveWidgetKind === 'university_calendar') {
+        return <GraduationCap size={15} color="#EA580C" />;
+      }
+      if (cmd.liveWidgetKind === 'upcoming_events') return <Calendar size={15} color="#2563EB" />;
+      if (cmd.liveWidgetKind === 'today_tasks') return <ListCheck size={15} color={theme.accentPrimaryLink} />;
+      return <CheckSquare size={15} color="#10B981" />;
+    }
+    return <Sparkles size={15} color={iconColor} />;
+  };
+
+  // Agrupación automática de secciones bajo títulos H1 / H2 / H3 (colapsables con flecha y sincronizados)
+  const {
+    hiddenIndices,
+    sectionStatsByIndex,
+    collapsibleHeadingIndices,
+    allHeadingsCollapsed,
+  } = useMemo(() => {
+    const hidden = new Set<number>();
+    const stats = new Map<
+      number,
+      {
+        childCount: number;
+        checklistDone: number;
+        checklistTotal: number;
+        endIndex: number;
+      }
+    >();
+    const headingIdxs: number[] = [];
+    let collapsedMinRank: number | null = null;
+
+    for (let i = 0; i < blocks.length; i += 1) {
+      const b = blocks[i]!;
+      const rank = getHeadingRank(b.type);
+
+      if (rank !== null) {
+        if (collapsedMinRank !== null && rank <= collapsedMinRank) {
+          collapsedMinRank = null;
+        }
+
+        const endIndex = getHeadingSectionEndIndex(blocks, i);
+        const childSlice = blocks.slice(i + 1, endIndex);
+        const checkStats = computeChecklistProgress(childSlice);
+        stats.set(i, {
+          childCount: childSlice.length,
+          checklistDone: checkStats.done,
+          checklistTotal: checkStats.total,
+          endIndex,
+        });
+        if (childSlice.length > 0) {
+          headingIdxs.push(i);
+        }
+
+        if (collapsedMinRank !== null) {
+          hidden.add(i);
+        } else if (b.isCollapsed) {
+          collapsedMinRank = rank;
+        }
+      } else if (collapsedMinRank !== null) {
+        hidden.add(i);
+      }
+    }
+
+    const allCollapsed =
+      headingIdxs.length > 0 &&
+      headingIdxs.every((idx) => Boolean(blocks[idx]?.isCollapsed));
+
+    return {
+      hiddenIndices: hidden,
+      sectionStatsByIndex: stats,
+      collapsibleHeadingIndices: headingIdxs,
+      allHeadingsCollapsed: allCollapsed,
+    };
+  }, [blocks]);
+
+  const handleToggleAllHeadings = () => {
+    if (collapsibleHeadingIndices.length === 0) return;
+    const nextCollapsed = !allHeadingsCollapsed;
+    const targetSet = new Set(collapsibleHeadingIndices);
+    const next = blocks.map((b, i) =>
+      targetSet.has(i) ? { ...b, isCollapsed: nextCollapsed } : b
+    );
+    onChangeBlocks(next);
+  };
+
   const quickCommands = useMemo(() => {
     const byId = new Map(SLASH_BLOCK_COMMANDS.map((c) => [c.id, c]));
     return QUICK_ADD_COMMAND_IDS.map((id) => byId.get(id)).filter(
@@ -776,7 +1035,7 @@ export const NoteBlockEditor: React.FC<NoteBlockEditorProps> = ({
 
   return (
     <View ref={editorContainerRef} style={[styles.container, nested && styles.containerNested]}>
-      {/* Pista discreta de comandos (solo en editor raíz) */}
+      {/* Pista discreta de comandos + botón Contraer/Expandir títulos */}
       {!nested ? (
         <View style={styles.hintsRow}>
           <Text style={[styles.hintText, { color: theme.textMuted }]}>
@@ -789,12 +1048,40 @@ export const NoteBlockEditor: React.FC<NoteBlockEditorProps> = ({
             toggle
             {Platform.OS === 'web' ? ' · Ctrl/Cmd+V para pegar imágenes' : ''}
           </Text>
+          {collapsibleHeadingIndices.length > 0 ? (
+            <Pressable
+              onPress={handleToggleAllHeadings}
+              style={({ pressed }) => [
+                styles.collapseAllBtn,
+                {
+                  backgroundColor: theme.pillBg,
+                  borderColor: subtleBorder,
+                  opacity: pressed ? 0.78 : 1,
+                },
+              ]}
+            >
+              {allHeadingsCollapsed ? (
+                <ChevronRight size={11} color={theme.textSecondary} strokeWidth={2.2} />
+              ) : (
+                <ChevronDown size={11} color={theme.textSecondary} strokeWidth={2.2} />
+              )}
+              <Text
+                style={[styles.collapseAllText, { color: theme.textSecondary }]}
+              >
+                {allHeadingsCollapsed ? 'Expandir todo' : 'Contraer todo'}
+              </Text>
+            </Pressable>
+          ) : null}
         </View>
       ) : null}
 
       {/* Lista de bloques */}
       <View style={styles.blocksList}>
         {blocks.map((block, index) => {
+          if (hiddenIndices.has(index)) {
+            return null;
+          }
+
           const isFocused = focusedBlockId === block.id;
           const linkedTask = linkedTasksByBlockId[block.id];
           const canSendToToday =
@@ -871,6 +1158,7 @@ export const NoteBlockEditor: React.FC<NoteBlockEditorProps> = ({
             block.type === 'toggle';
 
           const renderBlockToolbar = () => {
+            if (showSlashMenu || showWikiLinkMenu) return null;
             if (!isFocused && !linkedTask) return null;
             return (
               <View style={styles.blockToolbarRow}>
@@ -930,6 +1218,50 @@ export const NoteBlockEditor: React.FC<NoteBlockEditorProps> = ({
                       ]}
                     >
                       Enviar a Hoy
+                    </Text>
+                  </Pressable>
+                ) : null}
+
+                {isFocused &&
+                (block.type === 'h1' ||
+                  block.type === 'h2' ||
+                  block.type === 'h3' ||
+                  block.type === 'toggle') ? (
+                  <Pressable
+                    onPress={() => setIconPickerBlockId(block.id)}
+                    style={[
+                      styles.headingIconToolPill,
+                      {
+                        backgroundColor: block.iconStyle
+                          ? theme.accentPrimarySoft
+                          : theme.pillBg,
+                        borderColor: block.iconStyle
+                          ? theme.accentPrimaryBorder
+                          : subtleBorder,
+                      },
+                    ]}
+                  >
+                    {block.iconStyle ? (
+                      <NotePageIcon
+                        iconStyle={block.iconStyle}
+                        size={12}
+                        defaultColor={theme.accentPrimaryLink}
+                        rounded={3}
+                      />
+                    ) : (
+                      <Sparkles size={11} color={theme.textSecondary} />
+                    )}
+                    <Text
+                      style={[
+                        styles.headingIconToolText,
+                        {
+                          color: block.iconStyle
+                            ? theme.accentPrimaryLink
+                            : theme.textSecondary,
+                        },
+                      ]}
+                    >
+                      {block.iconStyle ? 'Ícono' : '+ Ícono'}
                     </Text>
                   </Pressable>
                 ) : null}
@@ -1147,6 +1479,21 @@ export const NoteBlockEditor: React.FC<NoteBlockEditorProps> = ({
                         />
                       )}
                     </Pressable>
+                    {block.iconStyle ? (
+                      <Pressable
+                        onPress={() => setIconPickerBlockId(block.id)}
+                        hitSlop={6}
+                        accessibilityLabel="Cambiar ícono del desplegable"
+                        style={styles.headingIconBtn}
+                      >
+                        <NotePageIcon
+                          iconStyle={block.iconStyle}
+                          size={16}
+                          defaultColor={theme.accentPrimaryLink}
+                          rounded={4}
+                        />
+                      </Pressable>
+                    ) : null}
                     <TextInput
                       ref={(el) => {
                         inputRefs.current[block.id] = el;
@@ -1913,91 +2260,328 @@ export const NoteBlockEditor: React.FC<NoteBlockEditorProps> = ({
                         ? 'Escribe ideas, o presiona "/" para insertar bloques, tablas o vistas...'
                         : 'Escribe o presiona "/" para comandos...';
 
+            const headingRank = getHeadingRank(block.type);
+            const isHeading = headingRank !== null;
+            const headingStats = isHeading
+              ? sectionStatsByIndex.get(index)
+              : undefined;
+            const isHeadingCollapsed = Boolean(isHeading && block.isCollapsed);
+
             return (
               <View style={[styles.blockWrap, blockTintStyle]}>
-                <TextInput
-                  ref={(el) => {
-                    inputRefs.current[block.id] = el;
-                  }}
-                  value={block.text}
-                  onFocus={() => setFocusedBlockId(block.id)}
-                  onChangeText={(txt) => {
-                    handleTextChange(index, block, txt);
-                  }}
-                  placeholder={placeholderText}
-                  placeholderTextColor={notePlaceholderColor}
-                  multiline
-                  scrollEnabled={Platform.OS === 'web' ? undefined : false}
-                  numberOfLines={Platform.OS === 'web' ? 1 : undefined}
-                  blurOnSubmit={false}
-                  style={[typographyStyle, { color: bodyTextColor }]}
-                />
+                {isHeading ? (
+                  <View style={styles.headingCollapseRow}>
+                    <Pressable
+                      onPress={() =>
+                        updateBlockAt(index, { isCollapsed: !isHeadingCollapsed })
+                      }
+                      hitSlop={8}
+                      accessibilityRole="button"
+                      accessibilityLabel={
+                        isHeadingCollapsed
+                          ? 'Mostrar contenido del título'
+                          : 'Esconder contenido del título'
+                      }
+                      style={({ pressed }) => [
+                        styles.headingChevronBtn,
+                        {
+                          backgroundColor: isHeadingCollapsed
+                            ? theme.accentPrimarySoft
+                            : isDark
+                              ? 'rgba(255, 255, 255, 0.08)'
+                              : 'rgba(15, 17, 21, 0.06)',
+                          opacity: pressed ? 0.72 : 1,
+                        },
+                      ]}
+                    >
+                      {isHeadingCollapsed ? (
+                        <ChevronRight
+                          size={headingRank === 1 ? 15 : 13}
+                          color={theme.accentPrimaryLink}
+                          strokeWidth={2.3}
+                        />
+                      ) : (
+                        <ChevronDown
+                          size={headingRank === 1 ? 15 : 13}
+                          color={theme.textSecondary}
+                          strokeWidth={2.2}
+                        />
+                      )}
+                    </Pressable>
 
-                {/* Menú Slash Categorizado estilo Notion */}
-                {showSlashMenu && slashCommands.length > 0 ? (
+                    {block.iconStyle ? (
+                      <Pressable
+                        onPress={() => setIconPickerBlockId(block.id)}
+                        hitSlop={6}
+                        accessibilityLabel="Cambiar ícono del título"
+                        style={styles.headingIconBtn}
+                      >
+                        <NotePageIcon
+                          iconStyle={block.iconStyle}
+                          size={
+                            headingRank === 1 ? 22 : headingRank === 2 ? 19 : 16
+                          }
+                          defaultColor={theme.accentPrimaryLink}
+                          rounded={5}
+                        />
+                      </Pressable>
+                    ) : null}
+
+                    <TextInput
+                      ref={(el) => {
+                        inputRefs.current[block.id] = el;
+                      }}
+                      value={block.text}
+                      onFocus={() => setFocusedBlockId(block.id)}
+                      onChangeText={(txt) => {
+                        handleTextChange(index, block, txt);
+                      }}
+                      placeholder={placeholderText}
+                      placeholderTextColor={notePlaceholderColor}
+                      multiline
+                      scrollEnabled={Platform.OS === 'web' ? undefined : false}
+                      numberOfLines={Platform.OS === 'web' ? 1 : undefined}
+                      blurOnSubmit={false}
+                      style={[
+                        typographyStyle,
+                        styles.headingFlexInput,
+                        { color: bodyTextColor },
+                      ]}
+                    />
+
+                    {isHeadingCollapsed &&
+                    headingStats &&
+                    headingStats.childCount > 0 ? (
+                      <Pressable
+                        onPress={() =>
+                          updateBlockAt(index, { isCollapsed: false })
+                        }
+                        style={[
+                          styles.collapsedCountPill,
+                          {
+                            backgroundColor: isDark
+                              ? 'rgba(255, 255, 255, 0.09)'
+                              : 'rgba(15, 17, 21, 0.07)',
+                            borderColor: subtleBorder,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.collapsedCountText,
+                            { color: theme.textSecondary },
+                          ]}
+                        >
+                          {headingStats.checklistTotal > 0
+                            ? `✓ ${headingStats.checklistDone}/${headingStats.checklistTotal}`
+                            : `${headingStats.childCount} ${headingStats.childCount === 1 ? 'bloque' : 'bloques'}`}
+                          {headingStats.checklistTotal > 0 &&
+                          headingStats.childCount > headingStats.checklistTotal
+                            ? ` · +${headingStats.childCount - headingStats.checklistTotal}`
+                            : ''}
+                        </Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
+                ) : (
+                  <TextInput
+                    ref={(el) => {
+                      inputRefs.current[block.id] = el;
+                    }}
+                    value={block.text}
+                    onFocus={() => setFocusedBlockId(block.id)}
+                    onChangeText={(txt) => {
+                      handleTextChange(index, block, txt);
+                    }}
+                    placeholder={placeholderText}
+                    placeholderTextColor={notePlaceholderColor}
+                    multiline
+                    scrollEnabled={Platform.OS === 'web' ? undefined : false}
+                    numberOfLines={Platform.OS === 'web' ? 1 : undefined}
+                    blurOnSubmit={false}
+                    style={[typographyStyle, { color: bodyTextColor }]}
+                  />
+                )}
+
+                {/* Menú Slash Categorizado estilo Notion (con ScrollView contenido) */}
+                {showSlashMenu ? (
                   <View
                     style={[
                       styles.slashMenu,
+                      shadows.floatingDock,
                       {
-                        backgroundColor: theme.cardElevated,
-                        borderColor: theme.glassBorderStrong,
+                        backgroundColor: isDark ? '#161922' : '#FFFFFF',
+                        borderColor: isDark
+                          ? 'rgba(255, 255, 255, 0.12)'
+                          : 'rgba(15, 17, 21, 0.11)',
                       },
                     ]}
                   >
-                    {SLASH_COMMAND_CATEGORIES.map((cat) => {
-                      const items = slashCommands.filter(
-                        (c) => c.category === cat.id
-                      );
-                      if (items.length === 0) return null;
-                      return (
-                        <View key={cat.id} style={styles.slashCategoryGroup}>
+                    <View
+                      style={[
+                        styles.slashMenuHeader,
+                        { borderBottomColor: subtleBorder },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.slashHeaderLabel,
+                          { color: theme.textSecondary },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {slashQuery
+                          ? `Filtrando "/${slashQuery}"`
+                          : 'Insertar bloque'}
+                      </Text>
+                      <View style={styles.slashHeaderRight}>
+                        {Platform.OS === 'web' ? (
                           <Text
                             style={[
-                              styles.slashMenuTitle,
+                              styles.slashKbdHint,
                               { color: theme.textMuted },
                             ]}
                           >
-                            {cat.label.toUpperCase()}
+                            ↑↓ · Enter · ESC
                           </Text>
-                          {items.map((cmd) => (
-                            <Pressable
-                              key={cmd.id}
-                              onPress={() => handleSlashSelect(index, cmd)}
-                              style={({ pressed }) => [
-                                styles.slashMenuItem,
-                                pressed && { backgroundColor: theme.hoverBg },
-                              ]}
-                            >
+                        ) : null}
+                        <Pressable
+                          onPress={() => updateBlockAt(index, { text: '' })}
+                          hitSlop={6}
+                          accessibilityLabel="Cerrar menú de comandos"
+                          style={[
+                            styles.slashCloseBtn,
+                            { backgroundColor: theme.pillBg },
+                          ]}
+                        >
+                          <X size={12} color={theme.textMuted} strokeWidth={2.2} />
+                        </Pressable>
+                      </View>
+                    </View>
+
+                    {slashCommands.length === 0 ? (
+                      <View style={styles.slashEmptyWrap}>
+                        <Text
+                          style={[
+                            styles.slashEmptyText,
+                            { color: theme.textMuted },
+                          ]}
+                        >
+                          Sin bloques para "/{slashQuery}".
+                        </Text>
+                      </View>
+                    ) : (
+                      <ScrollView
+                        style={[styles.slashMenuScroll, webVerticalScrollStyle]}
+                        contentContainerStyle={styles.slashMenuScrollContent}
+                        nestedScrollEnabled
+                        keyboardShouldPersistTaps="handled"
+                        showsVerticalScrollIndicator={Platform.OS === 'web'}
+                      >
+                        {SLASH_COMMAND_CATEGORIES.map((cat) => {
+                          const items = slashCommands.filter(
+                            (c) => c.category === cat.id
+                          );
+                          if (items.length === 0) return null;
+                          return (
+                            <View key={cat.id} style={styles.slashCategoryGroup}>
                               <Text
                                 style={[
-                                  styles.slashMenuCmd,
-                                  { color: theme.accentPrimaryLink },
-                                ]}
-                              >
-                                {cmd.slash}
-                              </Text>
-                              <Text
-                                style={[
-                                  styles.slashMenuLabel,
-                                  { color: theme.textPrimary },
-                                ]}
-                              >
-                                {cmd.label}
-                              </Text>
-                              <Text
-                                style={[
-                                  styles.slashMenuHint,
+                                  styles.slashMenuTitle,
                                   { color: theme.textMuted },
                                 ]}
-                                numberOfLines={1}
                               >
-                                {cmd.hint}
+                                {cat.label.toUpperCase()}
                               </Text>
-                            </Pressable>
-                          ))}
-                        </View>
-                      );
-                    })}
+                              {items.map((cmd) => {
+                                const flatIdx = slashCommands.indexOf(cmd);
+                                const isHighlighted = flatIdx === slashHighlightIdx;
+                                return (
+                                  <Pressable
+                                    key={cmd.id}
+                                    onPress={() => handleSlashSelect(index, cmd)}
+                                    onHoverIn={
+                                      Platform.OS === 'web'
+                                        ? () => setSlashHighlightIdx(flatIdx)
+                                        : undefined
+                                    }
+                                    style={({ pressed }) => [
+                                      styles.slashMenuItem,
+                                      (isHighlighted || pressed) && {
+                                        backgroundColor: isDark
+                                          ? 'rgba(255, 255, 255, 0.07)'
+                                          : 'rgba(15, 17, 21, 0.05)',
+                                      },
+                                    ]}
+                                  >
+                                    <View
+                                      style={[
+                                        styles.slashIconTile,
+                                        {
+                                          backgroundColor: isHighlighted
+                                            ? theme.accentPrimarySoft
+                                            : isDark
+                                              ? 'rgba(255, 255, 255, 0.05)'
+                                              : 'rgba(15, 17, 21, 0.045)',
+                                          borderColor: isHighlighted
+                                            ? theme.accentPrimaryBorder
+                                            : subtleBorder,
+                                        },
+                                      ]}
+                                    >
+                                      {renderSlashBadgeIcon(cmd, isHighlighted)}
+                                    </View>
+                                    <View style={styles.slashTextCol}>
+                                      <Text
+                                        style={[
+                                          styles.slashMenuLabel,
+                                          { color: theme.textPrimary },
+                                        ]}
+                                        numberOfLines={1}
+                                      >
+                                        {cmd.label}
+                                      </Text>
+                                      <Text
+                                        style={[
+                                          styles.slashMenuHint,
+                                          { color: theme.textMuted },
+                                        ]}
+                                        numberOfLines={1}
+                                      >
+                                        {cmd.hint}
+                                      </Text>
+                                    </View>
+                                    <View
+                                      style={[
+                                        styles.slashShortcutPill,
+                                        {
+                                          backgroundColor: isDark
+                                            ? 'rgba(255, 255, 255, 0.06)'
+                                            : 'rgba(15, 17, 21, 0.05)',
+                                        },
+                                      ]}
+                                    >
+                                      <Text
+                                        style={[
+                                          styles.slashMenuCmd,
+                                          {
+                                            color: isHighlighted
+                                              ? theme.accentPrimaryLink
+                                              : theme.textMuted,
+                                          },
+                                        ]}
+                                      >
+                                        {cmd.slash}
+                                      </Text>
+                                    </View>
+                                  </Pressable>
+                                );
+                              })}
+                            </View>
+                          );
+                        })}
+                      </ScrollView>
+                    )}
                   </View>
                 ) : null}
 
@@ -2006,71 +2590,121 @@ export const NoteBlockEditor: React.FC<NoteBlockEditorProps> = ({
                   <View
                     style={[
                       styles.slashMenu,
+                      shadows.floatingDock,
                       {
-                        backgroundColor: theme.cardElevated,
-                        borderColor: theme.glassBorderStrong,
+                        backgroundColor: isDark ? '#161922' : '#FFFFFF',
+                        borderColor: isDark
+                          ? 'rgba(255, 255, 255, 0.12)'
+                          : 'rgba(15, 17, 21, 0.11)',
                       },
                     ]}
                   >
-                    <Text
-                      style={[styles.slashMenuTitle, { color: theme.textMuted }]}
+                    <View
+                      style={[
+                        styles.slashMenuHeader,
+                        { borderBottomColor: subtleBorder },
+                      ]}
                     >
-                      ENLAZAR PÁGINA
-                    </Text>
-                    {wikiCandidates.map((p) => (
-                      <Pressable
-                        key={p.id}
-                        onPress={() =>
-                          handleConvertParagraphToPageLink(index, p)
-                        }
-                        style={({ pressed }) => [
-                          styles.slashMenuItem,
-                          pressed && { backgroundColor: theme.hoverBg },
+                      <Text
+                        style={[
+                          styles.slashHeaderLabel,
+                          { color: theme.textSecondary },
                         ]}
                       >
-                        <NotePageIcon
-                          page={p}
-                          size={15}
-                          defaultColor={theme.textSecondary}
-                        />
-                        <Text
-                          style={[
-                            styles.slashMenuLabel,
-                            { color: theme.textPrimary },
-                          ]}
-                          numberOfLines={1}
-                        >
-                          {getNoteDisplayTitle(p)}
-                        </Text>
-                      </Pressable>
-                    ))}
-                    {onCreateSubpageInline ? (
+                        Enlazar página
+                      </Text>
                       <Pressable
-                        onPress={() => {
-                          const created = onCreateSubpageInline(
-                            wikiQuery || 'Nueva Subpágina'
-                          );
-                          if (created) {
-                            handleConvertParagraphToPageLink(index, created);
+                        onPress={() => updateBlockAt(index, { text: '' })}
+                        hitSlop={6}
+                        style={[
+                          styles.slashCloseBtn,
+                          { backgroundColor: theme.pillBg },
+                        ]}
+                      >
+                        <X size={12} color={theme.textMuted} strokeWidth={2.2} />
+                      </Pressable>
+                    </View>
+                    <ScrollView
+                      style={[styles.slashMenuScroll, webVerticalScrollStyle]}
+                      contentContainerStyle={styles.slashMenuScrollContent}
+                      nestedScrollEnabled
+                      keyboardShouldPersistTaps="handled"
+                    >
+                      {wikiCandidates.map((p) => (
+                        <Pressable
+                          key={p.id}
+                          onPress={() =>
+                            handleConvertParagraphToPageLink(index, p)
                           }
-                        }}
-                        style={({ pressed }) => [
-                          styles.slashMenuItem,
-                          pressed && { backgroundColor: theme.hoverBg },
-                        ]}
-                      >
-                        <DocumentAdd size={15} color={theme.accentPrimaryLink} />
-                        <Text
-                          style={[
-                            styles.slashMenuLabel,
-                            { color: theme.accentPrimaryLink },
+                          style={({ pressed }) => [
+                            styles.slashMenuItem,
+                            pressed && { backgroundColor: theme.hoverBg },
                           ]}
                         >
-                          Crear subpágina{' '}
-                          {wikiQuery ? `"${wikiQuery}"` : 'nueva'}
-                        </Text>
-                      </Pressable>
-                    ) : null}
+                          <View
+                            style={[
+                              styles.slashIconTile,
+                              {
+                                backgroundColor: theme.pillBg,
+                                borderColor: subtleBorder,
+                              },
+                            ]}
+                          >
+                            <NotePageIcon
+                              page={p}
+                              size={15}
+                              defaultColor={theme.textSecondary}
+                            />
+                          </View>
+                          <Text
+                            style={[
+                              styles.slashMenuLabel,
+                              { color: theme.textPrimary, flex: 1 },
+                            ]}
+                            numberOfLines={1}
+                          >
+                            {getNoteDisplayTitle(p)}
+                          </Text>
+                        </Pressable>
+                      ))}
+                      {onCreateSubpageInline ? (
+                        <Pressable
+                          onPress={() => {
+                            const created = onCreateSubpageInline(
+                              wikiQuery || 'Nueva Subpágina'
+                            );
+                            if (created) {
+                              handleConvertParagraphToPageLink(index, created);
+                            }
+                          }}
+                          style={({ pressed }) => [
+                            styles.slashMenuItem,
+                            pressed && { backgroundColor: theme.hoverBg },
+                          ]}
+                        >
+                          <View
+                            style={[
+                              styles.slashIconTile,
+                              {
+                                backgroundColor: theme.accentPrimarySoft,
+                                borderColor: theme.accentPrimaryBorder,
+                              },
+                            ]}
+                          >
+                            <DocumentAdd size={15} color={theme.accentPrimaryLink} />
+                          </View>
+                          <Text
+                            style={[
+                              styles.slashMenuLabel,
+                              { color: theme.accentPrimaryLink, flex: 1 },
+                            ]}
+                          >
+                            Crear subpágina{' '}
+                            {wikiQuery ? `"${wikiQuery}"` : 'nueva'}
+                          </Text>
+                        </Pressable>
+                      ) : null}
+                    </ScrollView>
                   </View>
                 ) : null}
 
@@ -2188,6 +2822,42 @@ export const NoteBlockEditor: React.FC<NoteBlockEditorProps> = ({
         </ScrollView>
       ) : null}
 
+      {/* Selector de Ícono para Títulos (H1 / H2 / H3) y Desplegables */}
+      {(() => {
+        const iconTargetBlock = iconPickerBlockId
+          ? blocks.find((b) => b.id === iconPickerBlockId) ?? null
+          : null;
+        return (
+          <NoteIconPickerModal
+            visible={Boolean(iconTargetBlock)}
+            title="Icono del título"
+            currentIcon={
+              iconTargetBlock?.iconStyle?.kind === 'vector'
+                ? iconTargetBlock.iconStyle.value
+                : 'FileText'
+            }
+            currentIconStyle={iconTargetBlock?.iconStyle ?? null}
+            onSelectIcon={(iconName) => {
+              if (!iconTargetBlock) return;
+              updateBlockById(iconTargetBlock.id, {
+                iconStyle: { kind: 'vector', value: iconName },
+              });
+            }}
+            onSelectIconStyle={(style) => {
+              if (!iconTargetBlock) return;
+              updateBlockById(iconTargetBlock.id, { iconStyle: style });
+            }}
+            onRemoveIcon={
+              iconTargetBlock?.iconStyle
+                ? () =>
+                    updateBlockById(iconTargetBlock.id, { iconStyle: null })
+                : undefined
+            }
+            onClose={() => setIconPickerBlockId(null)}
+          />
+        );
+      })()}
+
       {/* Visor Lightbox de Imagen a pantalla completa */}
       <Modal
         visible={Boolean(lightboxBlock?.imageUrl)}
@@ -2244,11 +2914,78 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   hintsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 8,
     paddingVertical: 2,
   },
+  collapseAllBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: radii.pill,
+    borderWidth: 1,
+  },
+  collapseAllText: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
   hintText: {
+    flex: 1,
+    minWidth: 200,
     fontSize: 11.5,
     lineHeight: 16,
+  },
+  headingCollapseRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+  },
+  headingIconBtn: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  headingIconToolPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: radii.pill,
+    borderWidth: 1,
+  },
+  headingIconToolText: {
+    fontSize: 10.5,
+    fontWeight: '600',
+  },
+  headingChevronBtn: {
+    width: 26,
+    height: 26,
+    borderRadius: 7,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  headingFlexInput: {
+    flex: 1,
+    minWidth: 0,
+  },
+  collapsedCountPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 3.5,
+    borderRadius: radii.pill,
+    borderWidth: 1,
+    flexShrink: 0,
+  },
+  collapsedCountText: {
+    fontSize: 11,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
   },
   hintCode: {
     fontWeight: '700',
@@ -2699,44 +3436,125 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   slashMenu: {
+    width: '100%',
+    maxWidth: 410,
+    alignSelf: 'flex-start',
     borderWidth: 1,
-    borderRadius: 12,
-    padding: 8,
+    borderRadius: 14,
+    overflow: 'hidden',
+    marginTop: 6,
+    marginBottom: 8,
+  },
+  slashMenuHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     gap: 8,
-    marginTop: 4,
-    maxHeight: 340,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+  },
+  slashHeaderLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+    flex: 1,
+    minWidth: 0,
+  },
+  slashHeaderRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  slashKbdHint: {
+    fontSize: 10.5,
+    fontWeight: '500',
+  },
+  slashCloseBtn: {
+    width: 22,
+    height: 22,
+    borderRadius: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  slashMenuScroll: {
+    maxHeight: 310,
+  },
+  slashMenuScrollContent: {
+    padding: 6,
+    gap: 10,
+  },
+  slashEmptyWrap: {
+    paddingVertical: 18,
+    paddingHorizontal: 12,
+    alignItems: 'center',
+  },
+  slashEmptyText: {
+    fontSize: 12.5,
   },
   slashCategoryGroup: {
     gap: 2,
   },
   slashMenuTitle: {
-    fontSize: 9.5,
-    fontWeight: '800',
-    letterSpacing: 0.8,
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 0.7,
     paddingHorizontal: 8,
-    paddingVertical: 2,
+    paddingTop: 2,
+    paddingBottom: 4,
   },
   slashMenuItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 10,
     paddingHorizontal: 8,
-    paddingVertical: 6.5,
+    paddingVertical: 7,
+    borderRadius: 9,
+  },
+  slashIconTile: {
+    width: 30,
+    height: 30,
     borderRadius: 8,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  slashGlyphText: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  slashGlyphHeading: {
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: -0.3,
+  },
+  slashGlyphQuote: {
+    fontSize: 20,
+    fontWeight: '800',
+    lineHeight: 22,
+    marginTop: 4,
+  },
+  slashTextCol: {
+    flex: 1,
+    minWidth: 0,
+    gap: 1,
+  },
+  slashShortcutPill: {
+    paddingHorizontal: 7,
+    paddingVertical: 2.5,
+    borderRadius: 6,
+    flexShrink: 0,
   },
   slashMenuCmd: {
-    fontSize: 11,
-    fontWeight: '700',
-    width: 82,
+    fontSize: 10.5,
+    fontWeight: '600',
   },
   slashMenuLabel: {
-    fontSize: 12.5,
+    fontSize: 13,
     fontWeight: '600',
-    flex: 1,
   },
   slashMenuHint: {
     fontSize: 11,
-    maxWidth: 180,
   },
   swipeHoyAction: {
     borderRadius: radii.md,

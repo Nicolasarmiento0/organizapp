@@ -37,9 +37,10 @@ import {
 import { NoteCoverSurface } from './NotePageIcon';
 
 export interface NoteCoverHeaderProps {
+  pageId?: string | null;
   cover?: NotePageCover | null;
   compact?: boolean;
-  onChangeCover: (cover: NotePageCover | null) => void;
+  onChangeCover: (cover: NotePageCover | null, targetPageId?: string | null) => void;
   pickerOpen: boolean;
   onOpenPicker: () => void;
   onClosePicker: () => void;
@@ -48,6 +49,7 @@ export interface NoteCoverHeaderProps {
 const POSITION_STEPS = [20, 50, 80] as const;
 
 export const NoteCoverHeader: React.FC<NoteCoverHeaderProps> = ({
+  pageId = null,
   cover,
   compact = false,
   onChangeCover,
@@ -77,24 +79,31 @@ export const NoteCoverHeader: React.FC<NoteCoverHeaderProps> = ({
   };
 
   const handleUploadCover = async (source: 'gallery' | 'camera') => {
+    const targetPageId = pageId;
     try {
       setUploading(true);
       const compressed = await pickAndCompressImage(source, 'cover');
       if (!compressed) return;
-      // Preview inmediata
-      onChangeCover({
-        type: 'image',
-        value: compressed.dataUrl,
-        positionY: 50,
-      });
+      // Preview inmediata vinculada a la página origen
+      onChangeCover(
+        {
+          type: 'image',
+          value: compressed.dataUrl,
+          positionY: 50,
+        },
+        targetPageId
+      );
       onClosePicker();
       const uploaded = await uploadCompressedImageToR2(compressed);
-      onChangeCover({
-        type: 'image',
-        value: uploaded.url,
-        imageKey: uploaded.key || undefined,
-        positionY: 50,
-      });
+      onChangeCover(
+        {
+          type: 'image',
+          value: uploaded.url,
+          imageKey: uploaded.key || undefined,
+          positionY: 50,
+        },
+        targetPageId
+      );
     } finally {
       setUploading(false);
     }

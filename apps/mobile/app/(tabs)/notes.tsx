@@ -80,6 +80,7 @@ import {
   type NoteTemplateId,
 } from '../../src/features/notes';
 import { authClient, resolveActiveUserId } from '../../src/services/authClient';
+import { syncWithCloudflareD1 } from '../../src/db/sync';
 import {
   PlatformSafeAreaView,
   WEB_TAB_SAFE_EDGES,
@@ -290,6 +291,23 @@ export default function NotesWorkspaceScreen() {
     setUnlockedPageId((prev) => (prev === activePage?.id ? prev : null));
     setRemovePinModalOpen(false);
   }, [activePage?.id]);
+
+  // Refresca portada, ícono, propiedades y contenido si la página se actualiza desde otro dispositivo vía Cloud Sync
+  const lastRemoteSyncUpdatedAtRef = useRef<number>(activePage?.updatedAt ?? 0);
+  useEffect(() => {
+    if (!activePage) return;
+    if (activePage.isDirty) {
+      lastRemoteSyncUpdatedAtRef.current = activePage.updatedAt;
+      return;
+    }
+    if (activePage.updatedAt > lastRemoteSyncUpdatedAtRef.current) {
+      lastRemoteSyncUpdatedAtRef.current = activePage.updatedAt;
+      const doc = loadDocumentForPage(activePage);
+      setDraftTitle(normalizeEditableNoteTitle(activePage.title));
+      setDraftBlocks(doc.blocks);
+      setDraftMeta(doc.meta);
+    }
+  }, [activePage?.id, activePage?.updatedAt, activePage?.isDirty]);
 
   // Re-bloquea notas protegidas al salir de Notas
   useEffect(() => {
@@ -712,8 +730,20 @@ export default function NotesWorkspaceScreen() {
     updatePageMeta(activePage.id, metaPatch);
   };
 
-  const handleChangeCover = (cover: NotePageCover | null) => {
-    patchActiveMeta({ cover });
+  const handleChangeCover = (
+    cover: NotePageCover | null,
+    targetPageId?: string | null
+  ) => {
+    const resolvedId = targetPageId ?? activePage?.id;
+    if (!resolvedId) return;
+    if (activePage && resolvedId === activePage.id) {
+      const nextMeta = { ...draftMeta, cover };
+      setDraftMeta(nextMeta);
+      draftStateRef.current = { ...draftStateRef.current, draftMeta: nextMeta };
+    }
+    updatePageMeta(resolvedId, { cover });
+    // Sincroniza de inmediato con Cloudflare D1 para que la portada aparezca en todos los dispositivos
+    void syncWithCloudflareD1();
   };
 
   const handleChangeProperties = (properties: NotePageProperty[]) => {
@@ -1269,6 +1299,7 @@ export default function NotesWorkspaceScreen() {
                   {/* Portada de página estilo Notion */}
                   {!isActivePageLocked ? (
                     <NoteCoverHeader
+                      pageId={activePage.id}
                       cover={draftMeta.cover}
                       compact={!isDesktop}
                       onChangeCover={handleChangeCover}
