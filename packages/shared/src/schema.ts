@@ -197,6 +197,7 @@ export const habitRewards = sqliteTable(
  */
 export type WorkBlockType = 'work_shift' | 'deep_work' | 'meeting' | 'break' | 'personal';
 export type WorkBlockAlertMinutes = 0 | 15 | 60;
+export type WorkBlockShiftKind = 'regular' | 'extra_shift' | 'double_shift' | 'swapped';
 
 export const workBlocks = sqliteTable(
   'work_blocks',
@@ -217,6 +218,12 @@ export const workBlocks = sqliteTable(
     locationOrLink: text('location_or_link'),
     isRecurring: integer('is_recurring', { mode: 'boolean' }).notNull().default(false),
     recurrenceDays: text('recurrence_days'), // JSON array de días [1,2,3,4,5]
+    shiftKind: text('shift_kind').$type<WorkBlockShiftKind>().notNull().default('regular'),
+    extraMinutes: integer('extra_minutes').notNull().default(0),
+    plannedStartTime: text('planned_start_time'),
+    plannedEndTime: text('planned_end_time'),
+    plannedTitle: text('planned_title'),
+    overtimeNotes: text('overtime_notes'),
     isDirty: integer('is_dirty', { mode: 'boolean' }).notNull().default(true),
     deletedAt: integer('deleted_at'),
     createdAt: integer('created_at').notNull(),
@@ -419,17 +426,44 @@ export const universityEvaluations = sqliteTable(
 
 /**
  * ============================================================================
- * 5d. REPORTES MENSUALES AUTOMÁTICOS (Corte día 30 de cada mes / 28 en febrero)
+ * 5d. REPORTES MENSUALES AUTOMÁTICOS Y CONFIGURACIÓN DE NÓMINA / HORAS EXTRAS
  * ============================================================================
  */
+export const payrollSettings = sqliteTable(
+  'payroll_settings',
+  {
+    id: text('id').primaryKey(), // Determinístico: userId
+    userId: text('user_id').notNull(),
+    defaultCutoffDay: integer('default_cutoff_day').notNull().default(28),
+    cutoffOverridesJson: text('cutoff_overrides_json').notNull().default('{}'),
+    weeklyHoursRegime: integer('weekly_hours_regime').notNull().default(42),
+    ordinaryHourlyRate: integer('ordinary_hourly_rate').notNull().default(3072),
+    overtimeMultiplierPercent: integer('overtime_multiplier_percent').notNull().default(150),
+    customOvertimeHourlyRate: integer('custom_overtime_hourly_rate'),
+    isDirty: integer('is_dirty', { mode: 'boolean' }).notNull().default(true),
+    deletedAt: integer('deleted_at'),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [
+    index('idx_payroll_settings_user_updated').on(table.userId, table.updatedAt),
+    index('idx_payroll_settings_dirty').on(table.isDirty),
+  ]
+);
+
 export const monthlyReports = sqliteTable(
   'monthly_reports',
   {
     id: text('id').primaryKey(), // Determinístico: `${userId}_${monthKey}`
     userId: text('user_id').notNull(),
     monthKey: text('month_key').notNull(), // YYYY-MM (ej. '2026-12')
-    cutoffDateKey: text('cutoff_date_key').notNull(), // YYYY-MM-30 o YYYY-02-28
+    cutoffDateKey: text('cutoff_date_key').notNull(), // YYYY-MM-28 (o cierre configurado)
+    periodStartDateKey: text('period_start_date_key'), // Inicio real período laboral (ej. 2026-11-29)
+    periodEndDateKey: text('period_end_date_key'), // Cierre real período laboral (ej. 2026-12-28)
     workedHolidaysCount: integer('worked_holidays_count').notNull().default(0),
+    extraShiftsDaysCount: integer('extra_shifts_days_count').notNull().default(0),
+    extraMinutesTotal: integer('extra_minutes_total').notNull().default(0),
+    estimatedOvertimePayClp: integer('estimated_overtime_pay_clp').notNull().default(0),
     eventsCount: integer('events_count').notNull().default(0),
     habitsCompletionPercent: integer('habits_completion_percent').notNull().default(0),
     habitsCompletedCount: integer('habits_completed_count').notNull().default(0),
@@ -505,6 +539,9 @@ export type NewUniversityEvaluationRecord = typeof universityEvaluations.$inferI
 export type MonthlyReportRecord = typeof monthlyReports.$inferSelect;
 export type NewMonthlyReportRecord = typeof monthlyReports.$inferInsert;
 
+export type PayrollSettingsRecord = typeof payrollSettings.$inferSelect;
+export type NewPayrollSettingsRecord = typeof payrollSettings.$inferInsert;
+
 export interface SyncChangeset {
   tasks: TaskRecord[];
   habits: HabitRecord[];
@@ -516,6 +553,7 @@ export interface SyncChangeset {
   universityCourses?: UniversityCourseRecord[];
   universityEvaluations?: UniversityEvaluationRecord[];
   monthlyReports?: MonthlyReportRecord[];
+  payrollSettings?: PayrollSettingsRecord[];
 }
 
 export interface SyncPushRequest {
@@ -636,6 +674,12 @@ export const LOCAL_SQLITE_BOOTSTRAP_SQL: readonly string[] = [
     location_or_link TEXT,
     is_recurring INTEGER NOT NULL DEFAULT 0,
     recurrence_days TEXT,
+    shift_kind TEXT NOT NULL DEFAULT 'regular',
+    extra_minutes INTEGER NOT NULL DEFAULT 0,
+    planned_start_time TEXT,
+    planned_end_time TEXT,
+    planned_title TEXT,
+    overtime_notes TEXT,
     is_dirty INTEGER NOT NULL DEFAULT 1,
     deleted_at INTEGER,
     created_at INTEGER NOT NULL,
@@ -725,12 +769,34 @@ export const LOCAL_SQLITE_BOOTSTRAP_SQL: readonly string[] = [
   `CREATE INDEX IF NOT EXISTS idx_university_evals_pending_dates ON university_evaluations(status, reminder_enabled, start_date, end_date, deleted_at);`,
   `CREATE INDEX IF NOT EXISTS idx_university_evals_dirty ON university_evaluations(is_dirty);`,
 
+  `CREATE TABLE IF NOT EXISTS payroll_settings (
+    id TEXT PRIMARY KEY NOT NULL,
+    user_id TEXT NOT NULL,
+    default_cutoff_day INTEGER NOT NULL DEFAULT 28,
+    cutoff_overrides_json TEXT NOT NULL DEFAULT '{}',
+    weekly_hours_regime INTEGER NOT NULL DEFAULT 42,
+    ordinary_hourly_rate INTEGER NOT NULL DEFAULT 3072,
+    overtime_multiplier_percent INTEGER NOT NULL DEFAULT 150,
+    custom_overtime_hourly_rate INTEGER,
+    is_dirty INTEGER NOT NULL DEFAULT 1,
+    deleted_at INTEGER,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );`,
+  `CREATE INDEX IF NOT EXISTS idx_payroll_settings_user_updated ON payroll_settings(user_id, updated_at);`,
+  `CREATE INDEX IF NOT EXISTS idx_payroll_settings_dirty ON payroll_settings(is_dirty);`,
+
   `CREATE TABLE IF NOT EXISTS monthly_reports (
     id TEXT PRIMARY KEY NOT NULL,
     user_id TEXT NOT NULL,
     month_key TEXT NOT NULL,
     cutoff_date_key TEXT NOT NULL,
+    period_start_date_key TEXT,
+    period_end_date_key TEXT,
     worked_holidays_count INTEGER NOT NULL DEFAULT 0,
+    extra_shifts_days_count INTEGER NOT NULL DEFAULT 0,
+    extra_minutes_total INTEGER NOT NULL DEFAULT 0,
+    estimated_overtime_pay_clp INTEGER NOT NULL DEFAULT 0,
     events_count INTEGER NOT NULL DEFAULT 0,
     habits_completion_percent INTEGER NOT NULL DEFAULT 0,
     habits_completed_count INTEGER NOT NULL DEFAULT 0,
@@ -902,12 +968,34 @@ export const LOCAL_SQLITE_MIGRATION_V8_SQL: readonly string[] = [
  * Sentencias de migración incremental V9 (Reportes Mensuales automáticos día 30 / 28 feb).
  */
 export const LOCAL_SQLITE_MIGRATION_V9_SQL: readonly string[] = [
+  `CREATE TABLE IF NOT EXISTS payroll_settings (
+    id TEXT PRIMARY KEY NOT NULL,
+    user_id TEXT NOT NULL,
+    default_cutoff_day INTEGER NOT NULL DEFAULT 28,
+    cutoff_overrides_json TEXT NOT NULL DEFAULT '{}',
+    weekly_hours_regime INTEGER NOT NULL DEFAULT 42,
+    ordinary_hourly_rate INTEGER NOT NULL DEFAULT 3072,
+    overtime_multiplier_percent INTEGER NOT NULL DEFAULT 150,
+    custom_overtime_hourly_rate INTEGER,
+    is_dirty INTEGER NOT NULL DEFAULT 1,
+    deleted_at INTEGER,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );`,
+  `CREATE INDEX IF NOT EXISTS idx_payroll_settings_user_updated ON payroll_settings(user_id, updated_at);`,
+  `CREATE INDEX IF NOT EXISTS idx_payroll_settings_dirty ON payroll_settings(is_dirty);`,
+
   `CREATE TABLE IF NOT EXISTS monthly_reports (
     id TEXT PRIMARY KEY NOT NULL,
     user_id TEXT NOT NULL,
     month_key TEXT NOT NULL,
     cutoff_date_key TEXT NOT NULL,
+    period_start_date_key TEXT,
+    period_end_date_key TEXT,
     worked_holidays_count INTEGER NOT NULL DEFAULT 0,
+    extra_shifts_days_count INTEGER NOT NULL DEFAULT 0,
+    extra_minutes_total INTEGER NOT NULL DEFAULT 0,
+    estimated_overtime_pay_clp INTEGER NOT NULL DEFAULT 0,
     events_count INTEGER NOT NULL DEFAULT 0,
     habits_completion_percent INTEGER NOT NULL DEFAULT 0,
     habits_completed_count INTEGER NOT NULL DEFAULT 0,
@@ -927,4 +1015,37 @@ export const LOCAL_SQLITE_MIGRATION_V9_SQL: readonly string[] = [
   `CREATE INDEX IF NOT EXISTS idx_monthly_reports_user_updated ON monthly_reports(user_id, updated_at);`,
   `CREATE INDEX IF NOT EXISTS idx_monthly_reports_user_month ON monthly_reports(user_id, month_key);`,
   `CREATE INDEX IF NOT EXISTS idx_monthly_reports_dirty ON monthly_reports(is_dirty);`,
+];
+
+/**
+ * Sentencias de migración incremental V10 (Horas extras, modificaciones de turnos, payroll_settings y totales CLP).
+ */
+export const LOCAL_SQLITE_MIGRATION_V10_SQL: readonly string[] = [
+  `ALTER TABLE work_blocks ADD COLUMN shift_kind TEXT NOT NULL DEFAULT 'regular';`,
+  `ALTER TABLE work_blocks ADD COLUMN extra_minutes INTEGER NOT NULL DEFAULT 0;`,
+  `ALTER TABLE work_blocks ADD COLUMN planned_start_time TEXT;`,
+  `ALTER TABLE work_blocks ADD COLUMN planned_end_time TEXT;`,
+  `ALTER TABLE work_blocks ADD COLUMN planned_title TEXT;`,
+  `ALTER TABLE work_blocks ADD COLUMN overtime_notes TEXT;`,
+  `CREATE TABLE IF NOT EXISTS payroll_settings (
+    id TEXT PRIMARY KEY NOT NULL,
+    user_id TEXT NOT NULL,
+    default_cutoff_day INTEGER NOT NULL DEFAULT 28,
+    cutoff_overrides_json TEXT NOT NULL DEFAULT '{}',
+    weekly_hours_regime INTEGER NOT NULL DEFAULT 42,
+    ordinary_hourly_rate INTEGER NOT NULL DEFAULT 3072,
+    overtime_multiplier_percent INTEGER NOT NULL DEFAULT 150,
+    custom_overtime_hourly_rate INTEGER,
+    is_dirty INTEGER NOT NULL DEFAULT 1,
+    deleted_at INTEGER,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );`,
+  `CREATE INDEX IF NOT EXISTS idx_payroll_settings_user_updated ON payroll_settings(user_id, updated_at);`,
+  `CREATE INDEX IF NOT EXISTS idx_payroll_settings_dirty ON payroll_settings(is_dirty);`,
+  `ALTER TABLE monthly_reports ADD COLUMN period_start_date_key TEXT;`,
+  `ALTER TABLE monthly_reports ADD COLUMN period_end_date_key TEXT;`,
+  `ALTER TABLE monthly_reports ADD COLUMN extra_shifts_days_count INTEGER NOT NULL DEFAULT 0;`,
+  `ALTER TABLE monthly_reports ADD COLUMN extra_minutes_total INTEGER NOT NULL DEFAULT 0;`,
+  `ALTER TABLE monthly_reports ADD COLUMN estimated_overtime_pay_clp INTEGER NOT NULL DEFAULT 0;`,
 ];

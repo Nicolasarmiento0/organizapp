@@ -10,8 +10,13 @@ export {
 } from './MiniCalendarBento';
 export {
   useMonthlyReports,
+  type SavePayrollSettingsInput,
   type UseMonthlyReportsResult,
 } from './useMonthlyReports';
+export {
+  PayrollSettingsModal,
+  type PayrollSettingsModalProps,
+} from './PayrollSettingsModal';
 export {
   MonthlyReportBento,
   type MonthlyReportBentoProps,

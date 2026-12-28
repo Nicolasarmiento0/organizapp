@@ -27,6 +27,7 @@ import {
   resolveEffectiveEndDateKey,
   resolveShiftInitial,
 } from '@organiza/shared/shiftInitials';
+import { formatExtraMinutesLabel } from '@organiza/shared/shiftTime';
 import { radii, spacing, typography } from '../../theme/tokens';
 import { useTheme } from '../../theme/ThemeContext';
 import { LiquidGlassCard } from '../../components/glass/LiquidGlassCard';
@@ -78,6 +79,7 @@ interface PrimarySpanInfo {
   initial: string;
   color: string;
   kind: 'shift' | 'rest';
+  hasExtra?: boolean;
 }
 
 interface WeekSpanSegment {
@@ -129,17 +131,82 @@ function buildMonthGrid42(year: number, month: number): MonthCellItem[] {
 function resolvePrimarySpanForDate(
   blocksOnDate: WorkBlockRecord[]
 ): PrimarySpanInfo | null {
-  const shift = blocksOnDate.find((b) => b.blockType === 'work_shift');
-  if (shift) {
-    const color = shift.color || CALENDAR_COLORS.shiftPurple;
-    const label = cleanShiftDisplayLabel(shift.title, 'shift');
-    const initial = resolveShiftInitial(shift.title, 'shift');
+  const shifts = blocksOnDate.filter((b) => b.blockType === 'work_shift');
+  if (shifts.length > 0) {
+    const primary =
+      shifts.find((s) => (s.shiftKind ?? 'regular') !== 'double_shift') ??
+      shifts[0]!;
+    const color = primary.color || CALENDAR_COLORS.shiftPurple;
+    const baseLabel = cleanShiftDisplayLabel(primary.title, 'shift');
+    const baseInitial = resolveShiftInitial(primary.title, 'shift');
+
+    const totalExtraMins = shifts.reduce(
+      (sum, s) => sum + Math.max(0, Math.trunc(s.extraMinutes ?? 0)),
+      0
+    );
+    const hasDouble = shifts.some((s) => s.shiftKind === 'double_shift') || shifts.length > 1;
+    const hasExtraShift = shifts.some((s) => s.shiftKind === 'extra_shift');
+    const hasSwapped = shifts.some((s) => s.shiftKind === 'swapped');
+    const hasExtra = totalExtraMins > 0 || hasExtraShift || hasDouble;
+
+    if (hasDouble && shifts.length >= 2) {
+      const second = shifts.find((s) => s.id !== primary.id)!;
+      const secondInit = resolveShiftInitial(second.title, 'shift');
+      const extraTag =
+        totalExtraMins > 0 ? ` ${formatExtraMinutesLabel(totalExtraMins)}` : '';
+      return {
+        key: `double:${primary.dateKey}:${baseInitial}:${secondInit}:${totalExtraMins}`,
+        label: `Doble${extraTag}`,
+        initial: `${baseInitial}+${secondInit}`,
+        color: CALENDAR_COLORS.coral,
+        kind: 'shift',
+        hasExtra: true,
+      };
+    }
+
+    if (hasExtraShift) {
+      const extraTag =
+        totalExtraMins > 0 ? ` ${formatExtraMinutesLabel(totalExtraMins)}` : '';
+      return {
+        key: `extra:${primary.dateKey}:${baseLabel}:${totalExtraMins}`,
+        label: `Extra · ${baseLabel}${extraTag}`,
+        initial: `${baseInitial}+`,
+        color: CALENDAR_COLORS.coral,
+        kind: 'shift',
+        hasExtra: true,
+      };
+    }
+
+    if (totalExtraMins > 0) {
+      const extraTag = formatExtraMinutesLabel(totalExtraMins);
+      return {
+        key: `ext:${primary.dateKey}:${baseLabel}:${totalExtraMins}`,
+        label: `${baseLabel} ${extraTag}`,
+        initial: `${baseInitial}+`,
+        color,
+        kind: 'shift',
+        hasExtra: true,
+      };
+    }
+
+    if (hasSwapped) {
+      return {
+        key: `swap:${primary.dateKey}:${baseLabel}:${color}`,
+        label: `${baseLabel} · cambio`,
+        initial: baseInitial,
+        color,
+        kind: 'shift',
+        hasExtra: false,
+      };
+    }
+
     return {
-      key: `shift:${label}:${color}`,
-      label,
-      initial,
+      key: `shift:${baseLabel}:${color}`,
+      label: baseLabel,
+      initial: baseInitial,
       color,
       kind: 'shift',
+      hasExtra: false,
     };
   }
 
@@ -154,6 +221,7 @@ function resolvePrimarySpanForDate(
       initial,
       color,
       kind: 'rest',
+      hasExtra: false,
     };
   }
 

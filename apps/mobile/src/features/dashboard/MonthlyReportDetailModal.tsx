@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Modal,
   Platform,
@@ -16,20 +16,32 @@ import {
   formatMonthKeyShortEs,
   formatShortDateKeyEs,
   type MonthlyReportDetails,
+  type MonthlyReportOvertimeEntryKind,
 } from '@organiza/shared/monthlyReports';
+import {
+  formatClpAmount,
+  formatExtraHoursDecimalEs,
+  formatExtraMinutesLabel,
+} from '@organiza/shared/shiftTime';
 import {
   Bell,
   Briefcase,
   Calendar,
+  Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Copy,
   Flag,
   Flame,
   GraduationCap,
   PieChart,
+  Plus,
+  Wallet,
+  Wrench,
   X,
 } from '../../components/icons';
+import { copyTextToClipboard } from '../../utils/clipboard';
 import { LiquidGlassCard } from '../../components/glass/LiquidGlassCard';
 import { MacIconBadge } from '../../components/glass/MacIconBadge';
 import { radii, spacing, typography } from '../../theme/tokens';
@@ -44,12 +56,21 @@ export interface MonthlyReportDetailModalProps {
   reports: MonthlyReportRecord[];
   selectedReport: MonthlyReportRecord | null;
   selectedDetails: MonthlyReportDetails;
+  isSelectedReportLive?: boolean;
   canGoPrev: boolean;
   canGoNext: boolean;
   onPrevMonth: () => void;
   onNextMonth: () => void;
   onSelectMonth: (monthKey: string) => void;
+  onOpenPayrollSettings?: () => void;
+  onOpenShiftAdjustment?: (dateKey: string) => void;
   onClose: () => void;
+}
+
+function getOvertimeKindLabel(kind: MonthlyReportOvertimeEntryKind): string {
+  if (kind === 'extra_shift') return 'Turno extra';
+  if (kind === 'double_shift') return 'Doble turno';
+  return 'Extensión';
 }
 
 function webPointer(): ViewStyle | undefined {
@@ -71,16 +92,20 @@ export const MonthlyReportDetailModal: React.FC<
   reports,
   selectedReport,
   selectedDetails,
+  isSelectedReportLive = false,
   canGoPrev,
   canGoNext,
   onPrevMonth,
   onNextMonth,
   onSelectMonth,
+  onOpenPayrollSettings,
+  onOpenShiftAdjustment,
   onClose,
 }) => {
   const { theme, isDark } = useTheme();
   const { height: windowHeight } = useWindowDimensions();
-  const sheetMaxHeight = Math.max(420, Math.round(windowHeight * 0.86));
+  const [copiedSummary, setCopiedSummary] = useState(false);
+  const sheetMaxHeight = Math.max(420, Math.round(windowHeight * 0.88));
   const scrollMaxHeight = Math.max(
     240,
     sheetMaxHeight - (reports.length > 1 ? 156 : 112)
@@ -97,6 +122,60 @@ export const MonthlyReportDetailModal: React.FC<
   const holidayBorder = isDark
     ? 'rgba(245, 158, 11, 0.34)'
     : 'rgba(217, 119, 6, 0.28)';
+
+  const overtimeAccent = isDark ? '#34D399' : '#059669';
+  const overtimeBg = isDark
+    ? 'rgba(16, 185, 129, 0.14)'
+    : 'rgba(5, 150, 105, 0.09)';
+  const overtimeBorder = isDark
+    ? 'rgba(52, 211, 153, 0.34)'
+    : 'rgba(5, 150, 105, 0.28)';
+
+  const ot = selectedDetails.overtimeSummary;
+  const periodStartKey =
+    selectedDetails.payrollPeriod?.startDateKey ??
+    selectedReport.periodStartDateKey;
+  const periodEndKey =
+    selectedDetails.payrollPeriod?.endDateKey ??
+    selectedReport.periodEndDateKey ??
+    selectedReport.cutoffDateKey;
+  const periodLabel = periodStartKey
+    ? `${formatShortDateKeyEs(periodStartKey)} – ${formatShortDateKeyEs(periodEndKey)}`
+    : `Corte ${formatShortDateKeyEs(periodEndKey)}`;
+
+  const handleCopyPayrollSummary = async () => {
+    const lines: string[] = [
+      `Reporte Horas Extras · ${formatMonthKeyLongEs(selectedReport.monthKey)}`,
+      `Período laboral: ${periodLabel}`,
+      `Tarifa ordinaria: ${formatClpAmount(ot.ordinaryHourlyRate)}/h | Hora extra (${ot.overtimeMultiplierPercent - 100}%): ${formatClpAmount(ot.overtimeHourlyRate)}/h`,
+      `Total horas extras: ${formatExtraMinutesLabel(ot.totalExtraMinutes, false)} (${formatExtraHoursDecimalEs(ot.totalExtraMinutes)} h) en ${ot.extraDaysCount} ${ot.extraDaysCount === 1 ? 'día' : 'días'}`,
+      `Monto estimado CLP: ${formatClpAmount(ot.estimatedExtraPayClp)}`,
+    ];
+
+    if (selectedDetails.overtimeEntries.length > 0) {
+      lines.push('', 'Detalle por fecha:');
+      for (const entry of selectedDetails.overtimeEntries) {
+        const holTag = entry.isHoliday ? ` [Feriado: ${entry.holidayName ?? 'CL'}]` : '';
+        const noteTag = entry.notes ? ` · ${entry.notes}` : '';
+        lines.push(
+          `- ${entry.dateKey} (${getOvertimeKindLabel(entry.kind)}): ${entry.title} ${entry.actualRange} -> ${formatExtraMinutesLabel(entry.extraMinutes)} (${formatClpAmount(entry.estimatedPayClp)})${holTag}${noteTag}`
+        );
+      }
+    }
+
+    if (selectedDetails.workedHolidays.length > 0) {
+      lines.push('', `Feriados trabajados (${selectedDetails.workedHolidays.length}):`);
+      for (const h of selectedDetails.workedHolidays) {
+        lines.push(`- ${h.dateKey}: ${h.name} (${h.shiftTitle})`);
+      }
+    }
+
+    const ok = await copyTextToClipboard(lines.join('\n'));
+    if (ok) {
+      setCopiedSummary(true);
+      setTimeout(() => setCopiedSummary(false), 2400);
+    }
+  };
 
   const remindersPct =
     selectedReport.remindersTotal > 0
@@ -148,8 +227,8 @@ export const MonthlyReportDetailModal: React.FC<
                   <Text
                     style={[styles.subtitle, { color: theme.textSecondary }]}
                   >
-                    Reporte Mensual · Corte{' '}
-                    {formatShortDateKeyEs(selectedReport.cutoffDateKey)}
+                    {isSelectedReportLive ? 'En vivo · ' : ''}Período laboral{' '}
+                    {periodLabel}
                   </Text>
                 </View>
               </View>
@@ -289,6 +368,361 @@ export const MonthlyReportDetailModal: React.FC<
                 </Text>
               </View>
 
+              {/* 0. Horas Extras y Estimación de Pago CLP */}
+              <View style={styles.section}>
+                <View style={styles.sectionHeaderBetween}>
+                  <View style={styles.sectionHeader}>
+                    <Wallet
+                      size={15}
+                      color={
+                        ot.totalExtraMinutes > 0
+                          ? overtimeAccent
+                          : theme.textSecondary
+                      }
+                      strokeWidth={2.1}
+                    />
+                    <Text
+                      style={[styles.sectionTitle, { color: theme.textPrimary }]}
+                    >
+                      Horas Extras y Pago Estimado
+                    </Text>
+                  </View>
+
+                  <View style={styles.sectionActionsRow}>
+                    {onOpenPayrollSettings ? (
+                      <Pressable
+                        onPress={onOpenPayrollSettings}
+                        style={[
+                          styles.inlineActionBtn,
+                          {
+                            backgroundColor: theme.pillBg,
+                            borderColor: theme.glassBorder,
+                          },
+                          webPointer(),
+                        ]}
+                      >
+                        <Wrench size={11} color={theme.textSecondary} />
+                        <Text
+                          style={[
+                            styles.inlineActionText,
+                            { color: theme.textSecondary },
+                          ]}
+                        >
+                          Cierre / Tarifa
+                        </Text>
+                      </Pressable>
+                    ) : null}
+
+                    {onOpenShiftAdjustment ? (
+                      <Pressable
+                        onPress={() => {
+                          onClose();
+                          onOpenShiftAdjustment(periodEndKey);
+                        }}
+                        style={[
+                          styles.inlineActionBtn,
+                          {
+                            backgroundColor: overtimeBg,
+                            borderColor: overtimeBorder,
+                          },
+                          webPointer(),
+                        ]}
+                      >
+                        <Plus size={11} color={overtimeAccent} strokeWidth={2.4} />
+                        <Text
+                          style={[
+                            styles.inlineActionText,
+                            { color: overtimeAccent },
+                          ]}
+                        >
+                          Agregar
+                        </Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
+                </View>
+
+                <View
+                  style={[
+                    styles.overtimeSummaryBox,
+                    {
+                      backgroundColor:
+                        ot.totalExtraMinutes > 0
+                          ? overtimeBg
+                          : theme.cardElevated,
+                      borderColor:
+                        ot.totalExtraMinutes > 0
+                          ? overtimeBorder
+                          : theme.glassBorder,
+                    },
+                  ]}
+                >
+                  <View style={styles.overtimeMetricsRow}>
+                    <View style={styles.overtimeMetricCol}>
+                      <Text
+                        style={[
+                          styles.overtimeMetricLabel,
+                          { color: theme.textSecondary },
+                        ]}
+                      >
+                        Horas extras
+                      </Text>
+                      <Text
+                        style={[
+                          styles.overtimeMetricValue,
+                          {
+                            color:
+                              ot.totalExtraMinutes > 0
+                                ? overtimeAccent
+                                : theme.textPrimary,
+                          },
+                        ]}
+                      >
+                        {formatExtraMinutesLabel(ot.totalExtraMinutes, false)}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.overtimeMetricSub,
+                          { color: theme.textSecondary },
+                        ]}
+                      >
+                        {formatExtraHoursDecimalEs(ot.totalExtraMinutes)} h ·{' '}
+                        {ot.extraDaysCount}{' '}
+                        {ot.extraDaysCount === 1 ? 'día' : 'días'}
+                      </Text>
+                    </View>
+
+                    <View style={styles.overtimeMetricCol}>
+                      <Text
+                        style={[
+                          styles.overtimeMetricLabel,
+                          { color: theme.textSecondary },
+                        ]}
+                      >
+                        Pago estimado (CLP)
+                      </Text>
+                      <Text
+                        style={[
+                          styles.overtimeMetricValue,
+                          {
+                            color:
+                              ot.estimatedExtraPayClp > 0
+                                ? overtimeAccent
+                                : theme.textPrimary,
+                          },
+                        ]}
+                      >
+                        {formatClpAmount(ot.estimatedExtraPayClp)}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.overtimeMetricSub,
+                          { color: theme.textSecondary },
+                        ]}
+                      >
+                        {formatClpAmount(ot.overtimeHourlyRate)}/h (+
+                        {ot.overtimeMultiplierPercent - 100}%)
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View style={styles.inlineStatsRow}>
+                    <View
+                      style={[
+                        styles.miniStatPill,
+                        {
+                          backgroundColor: theme.card,
+                          borderColor: theme.glassBorder,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.miniStatText,
+                          { color: theme.textSecondary },
+                        ]}
+                      >
+                        Período: {periodLabel}
+                      </Text>
+                    </View>
+                    {ot.extraShiftDaysCount > 0 ? (
+                      <View
+                        style={[
+                          styles.miniStatPill,
+                          {
+                            backgroundColor: theme.card,
+                            borderColor: theme.glassBorder,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.miniStatText,
+                            { color: theme.textPrimary },
+                          ]}
+                        >
+                          {ot.extraShiftDaysCount} turno
+                          {ot.extraShiftDaysCount === 1 ? '' : 's'} extra
+                        </Text>
+                      </View>
+                    ) : null}
+                    {ot.extendedShiftDaysCount > 0 ? (
+                      <View
+                        style={[
+                          styles.miniStatPill,
+                          {
+                            backgroundColor: theme.card,
+                            borderColor: theme.glassBorder,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.miniStatText,
+                            { color: theme.textPrimary },
+                          ]}
+                        >
+                          {ot.extendedShiftDaysCount} extensión
+                          {ot.extendedShiftDaysCount === 1 ? '' : 'es'}
+                        </Text>
+                      </View>
+                    ) : null}
+                    {ot.doubleShiftDaysCount > 0 ? (
+                      <View
+                        style={[
+                          styles.miniStatPill,
+                          {
+                            backgroundColor: theme.card,
+                            borderColor: theme.glassBorder,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.miniStatText,
+                            { color: theme.textPrimary },
+                          ]}
+                        >
+                          {ot.doubleShiftDaysCount} doble
+                          {ot.doubleShiftDaysCount === 1 ? '' : 's'} turno
+                        </Text>
+                      </View>
+                    ) : null}
+                  </View>
+
+                  {selectedDetails.overtimeEntries.length > 0 ? (
+                    <View style={styles.listStack}>
+                      {selectedDetails.overtimeEntries.map((entry) => (
+                        <Pressable
+                          key={entry.blockId}
+                          onPress={() => {
+                            if (onOpenShiftAdjustment) {
+                              onClose();
+                              onOpenShiftAdjustment(entry.dateKey);
+                            }
+                          }}
+                          style={[
+                            styles.itemRow,
+                            {
+                              backgroundColor: theme.card,
+                              borderColor: theme.glassBorder,
+                            },
+                            onOpenShiftAdjustment ? webPointer() : undefined,
+                          ]}
+                        >
+                          <View style={styles.itemMain}>
+                            <Text
+                              style={[
+                                styles.itemTitle,
+                                { color: theme.textPrimary },
+                              ]}
+                              numberOfLines={1}
+                            >
+                              {formatShortDateKeyEs(entry.dateKey)} ·{' '}
+                              {entry.title}
+                            </Text>
+                            <Text
+                              style={[
+                                styles.itemSub,
+                                { color: theme.textSecondary },
+                              ]}
+                              numberOfLines={2}
+                            >
+                              {getOvertimeKindLabel(entry.kind)} ·{' '}
+                              {entry.plannedRange
+                                ? `${entry.plannedRange} → ${entry.actualRange}`
+                                : entry.actualRange}
+                              {entry.isHoliday
+                                ? ` · Feriado (${entry.holidayName ?? 'CL'})`
+                                : ''}
+                              {entry.notes ? ` · ${entry.notes}` : ''}
+                            </Text>
+                          </View>
+
+                          <View style={styles.overtimeEntryRight}>
+                            <Text
+                              style={[
+                                styles.overtimeEntryHours,
+                                { color: overtimeAccent },
+                              ]}
+                            >
+                              {formatExtraMinutesLabel(entry.extraMinutes)}
+                            </Text>
+                            <Text
+                              style={[
+                                styles.overtimeEntryPay,
+                                { color: theme.textSecondary },
+                              ]}
+                            >
+                              {formatClpAmount(entry.estimatedPayClp)}
+                            </Text>
+                          </View>
+                        </Pressable>
+                      ))}
+                    </View>
+                  ) : (
+                    <Text
+                      style={[styles.itemSub, { color: theme.textSecondary }]}
+                    >
+                      Aún no registraste turnos extras ni extensiones en este
+                      período ({periodLabel}).
+                    </Text>
+                  )}
+
+                  <Pressable
+                    onPress={() => void handleCopyPayrollSummary()}
+                    style={[
+                      styles.copyPayrollBtn,
+                      {
+                        backgroundColor: theme.card,
+                        borderColor: theme.glassBorder,
+                      },
+                      webPointer(),
+                    ]}
+                  >
+                    {copiedSummary ? (
+                      <Check size={13} color={overtimeAccent} strokeWidth={2.4} />
+                    ) : (
+                      <Copy size={13} color={theme.textPrimary} strokeWidth={2} />
+                    )}
+                    <Text
+                      style={[
+                        styles.copyPayrollBtnText,
+                        {
+                          color: copiedSummary
+                            ? overtimeAccent
+                            : theme.textPrimary,
+                        },
+                      ]}
+                    >
+                      {copiedSummary
+                        ? 'Detalle copiado al portapapeles'
+                        : 'Copiar detalle para liquidación'}
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
+
               {/* 1. Feriados Trabajados y Turnos */}
               <View style={styles.section}>
                 <View style={styles.sectionHeader}>
@@ -358,6 +792,9 @@ export const MonthlyReportDetailModal: React.FC<
                               ]}
                             >
                               {holiday.shiftTitle}
+                              {holiday.extraMinutes && holiday.extraMinutes > 0
+                                ? ` · ${formatExtraMinutesLabel(holiday.extraMinutes)} extras`
+                                : ''}
                               {holiday.irrenunciable
                                 ? ' · Feriado irrenunciable'
                                 : ''}
@@ -941,6 +1378,87 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 7,
+  },
+  sectionHeaderBetween: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  sectionActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  inlineActionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: radii.pill,
+    borderWidth: 1,
+  },
+  inlineActionText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  overtimeSummaryBox: {
+    borderRadius: radii.md,
+    borderWidth: 1,
+    padding: spacing.md,
+    gap: spacing.sm,
+  },
+  overtimeMetricsRow: {
+    flexDirection: 'row',
+    gap: spacing.md,
+  },
+  overtimeMetricCol: {
+    flex: 1,
+    gap: 2,
+  },
+  overtimeMetricLabel: {
+    fontSize: 11.5,
+    fontWeight: '600',
+  },
+  overtimeMetricValue: {
+    fontSize: 21,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  overtimeMetricSub: {
+    fontSize: 11.5,
+    fontWeight: '600',
+  },
+  overtimeEntryRight: {
+    alignItems: 'flex-end',
+    gap: 2,
+    flexShrink: 0,
+  },
+  overtimeEntryHours: {
+    fontSize: 13,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  overtimeEntryPay: {
+    fontSize: 11,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  copyPayrollBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    height: 36,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    marginTop: 2,
+  },
+  copyPayrollBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
   },
   sectionTitle: {
     fontSize: 14.5,

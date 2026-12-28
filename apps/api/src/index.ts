@@ -22,9 +22,11 @@ import {
   universityCourses,
   universityEvaluations,
   monthlyReports,
+  payrollSettings,
   pushSubscriptions,
   type UniversityCourseColor,
   type UniversityEvaluationStatus,
+  type WorkBlockShiftKind,
   type SyncPushRequest,
   type SyncBatchResponse,
 } from '@organiza/shared/schema';
@@ -35,6 +37,7 @@ import {
   isMonthlyReportDueForDate,
   parseMonthKey,
 } from '@organiza/shared/monthlyReports';
+import { parsePayrollCutoffOverrides } from '@organiza/shared/payrollPeriod';
 import {
   generateSessionToken,
   hashPassword,
@@ -69,19 +72,68 @@ const app = new Hono<{
   Variables: AppVariables;
 }>();
 
-function isMissingMonthlyReportsTableError(error: unknown): boolean {
+const VALID_WORK_BLOCK_SHIFT_KINDS: ReadonlySet<WorkBlockShiftKind> = new Set([
+  'regular',
+  'extra_shift',
+  'double_shift',
+  'swapped',
+]);
+
+function isMissingOvertimeOrPayrollSchemaError(error: unknown): boolean {
   const msg = (error instanceof Error ? error.message : String(error ?? '')).toLowerCase();
-  return msg.includes('no such table') && msg.includes('monthly_reports');
+  return (
+    (msg.includes('no such table') &&
+      (msg.includes('monthly_reports') || msg.includes('payroll_settings'))) ||
+    (msg.includes('no such column') &&
+      (msg.includes('shift_kind') ||
+        msg.includes('extra_minutes') ||
+        msg.includes('planned_start_time') ||
+        msg.includes('planned_end_time') ||
+        msg.includes('planned_title') ||
+        msg.includes('overtime_notes') ||
+        msg.includes('period_start_date_key') ||
+        msg.includes('period_end_date_key') ||
+        msg.includes('extra_shifts_days_count') ||
+        msg.includes('extra_minutes_total') ||
+        msg.includes('estimated_overtime_pay_clp')))
+  );
 }
+
+let didEnsureOvertimePayrollSchema = false;
 
 async function ensureMonthlyReportsTable(rawDb: D1Database): Promise<void> {
   await rawDb.batch([
+    rawDb.prepare(`CREATE TABLE IF NOT EXISTS payroll_settings (
+      id TEXT PRIMARY KEY NOT NULL,
+      user_id TEXT NOT NULL,
+      default_cutoff_day INTEGER NOT NULL DEFAULT 28,
+      cutoff_overrides_json TEXT NOT NULL DEFAULT '{}',
+      weekly_hours_regime INTEGER NOT NULL DEFAULT 42,
+      ordinary_hourly_rate INTEGER NOT NULL DEFAULT 3072,
+      overtime_multiplier_percent INTEGER NOT NULL DEFAULT 150,
+      custom_overtime_hourly_rate INTEGER,
+      is_dirty INTEGER NOT NULL DEFAULT 0,
+      deleted_at INTEGER,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    )`),
+    rawDb.prepare(
+      `CREATE INDEX IF NOT EXISTS idx_payroll_settings_user_updated ON payroll_settings(user_id, updated_at)`
+    ),
+    rawDb.prepare(
+      `CREATE INDEX IF NOT EXISTS idx_payroll_settings_dirty ON payroll_settings(is_dirty)`
+    ),
     rawDb.prepare(`CREATE TABLE IF NOT EXISTS monthly_reports (
       id TEXT PRIMARY KEY NOT NULL,
       user_id TEXT NOT NULL,
       month_key TEXT NOT NULL,
       cutoff_date_key TEXT NOT NULL,
+      period_start_date_key TEXT,
+      period_end_date_key TEXT,
       worked_holidays_count INTEGER NOT NULL DEFAULT 0,
+      extra_shifts_days_count INTEGER NOT NULL DEFAULT 0,
+      extra_minutes_total INTEGER NOT NULL DEFAULT 0,
+      estimated_overtime_pay_clp INTEGER NOT NULL DEFAULT 0,
       events_count INTEGER NOT NULL DEFAULT 0,
       habits_completion_percent INTEGER NOT NULL DEFAULT 0,
       habits_completed_count INTEGER NOT NULL DEFAULT 0,
@@ -108,6 +160,34 @@ async function ensureMonthlyReportsTable(rawDb: D1Database): Promise<void> {
       `CREATE INDEX IF NOT EXISTS idx_monthly_reports_dirty ON monthly_reports(is_dirty)`
     ),
   ]);
+
+  const alterStatements = [
+    `ALTER TABLE work_blocks ADD COLUMN shift_kind TEXT NOT NULL DEFAULT 'regular'`,
+    `ALTER TABLE work_blocks ADD COLUMN extra_minutes INTEGER NOT NULL DEFAULT 0`,
+    `ALTER TABLE work_blocks ADD COLUMN planned_start_time TEXT`,
+    `ALTER TABLE work_blocks ADD COLUMN planned_end_time TEXT`,
+    `ALTER TABLE work_blocks ADD COLUMN planned_title TEXT`,
+    `ALTER TABLE work_blocks ADD COLUMN overtime_notes TEXT`,
+    `ALTER TABLE monthly_reports ADD COLUMN period_start_date_key TEXT`,
+    `ALTER TABLE monthly_reports ADD COLUMN period_end_date_key TEXT`,
+    `ALTER TABLE monthly_reports ADD COLUMN extra_shifts_days_count INTEGER NOT NULL DEFAULT 0`,
+    `ALTER TABLE monthly_reports ADD COLUMN extra_minutes_total INTEGER NOT NULL DEFAULT 0`,
+    `ALTER TABLE monthly_reports ADD COLUMN estimated_overtime_pay_clp INTEGER NOT NULL DEFAULT 0`,
+  ];
+
+  for (const sql of alterStatements) {
+    try {
+      await rawDb.prepare(sql).run();
+    } catch {
+      // Columna ya existente (idempotente)
+    }
+  }
+  didEnsureOvertimePayrollSchema = true;
+}
+
+async function ensureOvertimeSchemaOnce(rawDb: D1Database): Promise<void> {
+  if (didEnsureOvertimePayrollSchema) return;
+  await ensureMonthlyReportsTable(rawDb);
 }
 
 async function withMonthlyReportsTableRetry<T>(
@@ -117,7 +197,7 @@ async function withMonthlyReportsTableRetry<T>(
   try {
     return await operation();
   } catch (error) {
-    if (!isMissingMonthlyReportsTableError(error)) {
+    if (!isMissingOvertimeOrPayrollSchemaError(error)) {
       throw error;
     }
     await ensureMonthlyReportsTable(rawDb);
@@ -651,6 +731,7 @@ app.post('/api/sync', async (c) => {
     // 4. Upsert Bloques de Horario / Time-Blocking (Batch optimizado para rotaciones anuales 6x4)
     const incomingWorkBlocks = incoming.workBlocks ?? [];
     if (incomingWorkBlocks.length > 0) {
+      await ensureOvertimeSchemaOnce(c.env.DB);
       const existingWorkBlockMap = new Map<
         string,
         { userId: string; updatedAt: number }
@@ -690,6 +771,11 @@ app.post('/api/sync', async (c) => {
             item.updatedAt || serverTimestamp
           );
           maxWrittenUpdatedAt = Math.max(maxWrittenUpdatedAt, canonicalUpdatedAt);
+          const safeShiftKind: WorkBlockShiftKind = VALID_WORK_BLOCK_SHIFT_KINDS.has(
+            item.shiftKind as WorkBlockShiftKind
+          )
+            ? (item.shiftKind as WorkBlockShiftKind)
+            : 'regular';
           const sanitized = {
             id: item.id,
             userId: user.id,
@@ -707,6 +793,12 @@ app.post('/api/sync', async (c) => {
             locationOrLink: item.locationOrLink ?? null,
             isRecurring: Boolean(item.isRecurring),
             recurrenceDays: item.recurrenceDays ?? null,
+            shiftKind: safeShiftKind,
+            extraMinutes: Math.max(0, Math.trunc(Number(item.extraMinutes ?? 0) || 0)),
+            plannedStartTime: item.plannedStartTime ?? null,
+            plannedEndTime: item.plannedEndTime ?? null,
+            plannedTitle: item.plannedTitle ?? null,
+            overtimeNotes: item.overtimeNotes ?? null,
             isDirty: false,
             deletedAt: item.deletedAt ?? null,
             createdAt: item.createdAt || canonicalUpdatedAt,
@@ -1024,7 +1116,15 @@ app.post('/api/sync', async (c) => {
           userId: user.id,
           monthKey: item.monthKey,
           cutoffDateKey: item.cutoffDateKey,
+          periodStartDateKey: item.periodStartDateKey ?? null,
+          periodEndDateKey: item.periodEndDateKey ?? null,
           workedHolidaysCount: Math.max(0, Math.trunc(item.workedHolidaysCount ?? 0)),
+          extraShiftsDaysCount: Math.max(0, Math.trunc(item.extraShiftsDaysCount ?? 0)),
+          extraMinutesTotal: Math.max(0, Math.trunc(item.extraMinutesTotal ?? 0)),
+          estimatedOvertimePayClp: Math.max(
+            0,
+            Math.trunc(item.estimatedOvertimePayClp ?? 0)
+          ),
           eventsCount: Math.max(0, Math.trunc(item.eventsCount ?? 0)),
           habitsCompletionPercent: Math.max(
             0,
@@ -1057,7 +1157,89 @@ app.post('/api/sync', async (c) => {
       }
     }
 
+    // 5e. Upsert Configuración de Nómina y Tarifas (Corte modificable + CLP)
+    for (const item of incoming.payrollSettings ?? []) {
+      const targetId = user.id;
+      const existing = await withMonthlyReportsTableRetry(c.env.DB, () =>
+        db
+          .select({
+            userId: payrollSettings.userId,
+            updatedAt: payrollSettings.updatedAt,
+          })
+          .from(payrollSettings)
+          .where(eq(payrollSettings.id, targetId))
+          .get()
+      );
+
+      if (existing && existing.userId !== user.id) {
+        continue;
+      }
+
+      if (!existing || (item.updatedAt ?? 0) >= existing.updatedAt) {
+        const canonicalUpdatedAt = Math.max(
+          serverTimestamp,
+          item.updatedAt || serverTimestamp
+        );
+        maxWrittenUpdatedAt = Math.max(maxWrittenUpdatedAt, canonicalUpdatedAt);
+
+        const safeCutoff = Math.max(
+          1,
+          Math.min(31, Math.trunc(Number(item.defaultCutoffDay) || 28))
+        );
+        const safeWeekly = Math.max(
+          1,
+          Math.min(60, Math.trunc(Number(item.weeklyHoursRegime) || 42))
+        );
+        const safeOrdinary = Math.max(
+          0,
+          Math.round(Number(item.ordinaryHourlyRate ?? 3072) || 0)
+        );
+        const safeMult = Math.max(
+          100,
+          Math.min(400, Math.round(Number(item.overtimeMultiplierPercent) || 150))
+        );
+        const rawCustom =
+          item.customOvertimeHourlyRate !== null &&
+          item.customOvertimeHourlyRate !== undefined
+            ? Math.round(Number(item.customOvertimeHourlyRate))
+            : null;
+        const safeCustom =
+          rawCustom !== null && Number.isFinite(rawCustom) && rawCustom > 0
+            ? rawCustom
+            : null;
+        const safeOverridesJson = JSON.stringify(
+          parsePayrollCutoffOverrides(item.cutoffOverridesJson)
+        );
+
+        const sanitized = {
+          id: targetId,
+          userId: user.id,
+          defaultCutoffDay: safeCutoff,
+          cutoffOverridesJson: safeOverridesJson,
+          weeklyHoursRegime: safeWeekly,
+          ordinaryHourlyRate: safeOrdinary,
+          overtimeMultiplierPercent: safeMult,
+          customOvertimeHourlyRate: safeCustom,
+          isDirty: false,
+          deletedAt: item.deletedAt ?? null,
+          createdAt: item.createdAt || canonicalUpdatedAt,
+          updatedAt: canonicalUpdatedAt,
+        };
+        await withMonthlyReportsTableRetry(c.env.DB, () =>
+          db
+            .insert(payrollSettings)
+            .values(sanitized)
+            .onConflictDoUpdate({
+              target: payrollSettings.id,
+              set: sanitized,
+            })
+        );
+        acceptedCount += 1;
+      }
+    }
+
     // 6. Pull: Obtener todos los cambios modificados desde `lastSyncedAt` (o todo si lastSyncedAt === 0)
+    await ensureOvertimeSchemaOnce(c.env.DB);
     const [
       deltaTasks,
       deltaHabits,
@@ -1069,6 +1251,7 @@ app.post('/api/sync', async (c) => {
       deltaUniversityCourses,
       deltaUniversityEvaluations,
       deltaMonthlyReports,
+      deltaPayrollSettings,
     ] = await Promise.all([
       db
         .select()
@@ -1171,6 +1354,20 @@ app.post('/api/sync', async (c) => {
           )
           .all()
       ),
+      withMonthlyReportsTableRetry(c.env.DB, () =>
+        db
+          .select()
+          .from(payrollSettings)
+          .where(
+            lastSyncedAt === 0
+              ? eq(payrollSettings.userId, user.id)
+              : and(
+                  eq(payrollSettings.userId, user.id),
+                  gt(payrollSettings.updatedAt, lastSyncedAt)
+                )
+          )
+          .all()
+      ),
     ]);
 
     let responseTimestamp = Math.max(serverTimestamp, maxWrittenUpdatedAt);
@@ -1185,6 +1382,7 @@ app.post('/api/sync', async (c) => {
       ...deltaUniversityCourses,
       ...deltaUniversityEvaluations,
       ...deltaMonthlyReports,
+      ...deltaPayrollSettings,
     ]) {
       if (row.updatedAt > responseTimestamp) {
         responseTimestamp = row.updatedAt;
@@ -1206,7 +1404,8 @@ app.post('/api/sync', async (c) => {
         deltaNotePages.length +
         deltaUniversityCourses.length +
         deltaUniversityEvaluations.length +
-        deltaMonthlyReports.length,
+        deltaMonthlyReports.length +
+        deltaPayrollSettings.length,
     });
 
     const response: SyncBatchResponse = {
@@ -1224,6 +1423,7 @@ app.post('/api/sync', async (c) => {
         universityCourses: deltaUniversityCourses,
         universityEvaluations: deltaUniversityEvaluations,
         monthlyReports: deltaMonthlyReports,
+        payrollSettings: deltaPayrollSettings,
       },
     };
 
@@ -1246,6 +1446,7 @@ app.get('/api/sync/pull', async (c) => {
   const sinceParam = Number(c.req.query('since') ?? '0');
   const since = Number.isFinite(sinceParam) ? Math.max(0, sinceParam) : 0;
 
+  await ensureOvertimeSchemaOnce(c.env.DB);
   const [
     deltaTasks,
     deltaHabits,
@@ -1257,6 +1458,7 @@ app.get('/api/sync/pull', async (c) => {
     deltaUniversityCourses,
     deltaUniversityEvaluations,
     deltaMonthlyReports,
+    deltaPayrollSettings,
   ] = await Promise.all([
     db
       .select()
@@ -1359,6 +1561,20 @@ app.get('/api/sync/pull', async (c) => {
         )
         .all()
     ),
+    withMonthlyReportsTableRetry(c.env.DB, () =>
+      db
+        .select()
+        .from(payrollSettings)
+        .where(
+          since === 0
+            ? eq(payrollSettings.userId, user.id)
+            : and(
+                eq(payrollSettings.userId, user.id),
+                gt(payrollSettings.updatedAt, since)
+              )
+        )
+        .all()
+    ),
   ]);
 
   let serverTimestamp = Date.now();
@@ -1373,6 +1589,7 @@ app.get('/api/sync/pull', async (c) => {
     ...deltaUniversityCourses,
     ...deltaUniversityEvaluations,
     ...deltaMonthlyReports,
+    ...deltaPayrollSettings,
   ]) {
     if (row.updatedAt > serverTimestamp) {
       serverTimestamp = row.updatedAt;
@@ -1394,6 +1611,7 @@ app.get('/api/sync/pull', async (c) => {
       universityCourses: deltaUniversityCourses,
       universityEvaluations: deltaUniversityEvaluations,
       monthlyReports: deltaMonthlyReports,
+      payrollSettings: deltaPayrollSettings,
     },
   };
 
@@ -2291,16 +2509,15 @@ async function processMonthlyReportsCron(
     now,
     DEFAULT_MONTHLY_REPORT_TIMEZONE
   );
-  const dueCheck = isMonthlyReportDueForDate(localDateKey);
-  if (!dueCheck.due) {
+
+  // Evaluar cada 30 min para soportar cortes personalizados por usuario (ej. día 28 o personalizado) sin saturar D1
+  const minute = Number(timeHHmm.slice(3, 5));
+  if (Number.isFinite(minute) && minute % 30 !== 0) {
     return;
   }
 
-  // En los días de corte (30/31 o 28/29 feb), verificar cada 15 min para no saturar D1
-  const minute = Number(timeHHmm.slice(3, 5));
-  if (Number.isFinite(minute) && minute % 15 !== 0) {
-    return;
-  }
+  const currentMonthKey = localDateKey.slice(0, 7);
+  await ensureOvertimeSchemaOnce(env.DB);
 
   const pendingUsersRes = await withMonthlyReportsTableRetry(env.DB, () =>
     env.DB.prepare(
@@ -2313,7 +2530,7 @@ async function processMonthlyReportsCron(
        WHERE mr.id IS NULL
        LIMIT 15`
     )
-      .bind(dueCheck.monthKey)
+      .bind(currentMonthKey)
       .all<{ id: string }>()
   );
 
@@ -2327,6 +2544,17 @@ async function processMonthlyReportsCron(
 
   for (const userRow of pendingUsers) {
     const userId = userRow.id;
+    const userPayroll = await db
+      .select()
+      .from(payrollSettings)
+      .where(and(eq(payrollSettings.userId, userId), isNull(payrollSettings.deletedAt)))
+      .get();
+
+    const userDueCheck = isMonthlyReportDueForDate(localDateKey, userPayroll);
+    if (!userDueCheck.due) {
+      continue;
+    }
+
     const [
       userWorkBlocks,
       userHabits,
@@ -2376,9 +2604,10 @@ async function processMonthlyReportsCron(
 
     const computed = computeMonthlyReportSnapshot({
       userId,
-      monthKey: dueCheck.monthKey,
+      monthKey: userDueCheck.monthKey,
       asOfDateKey: localDateKey,
       timeZone: DEFAULT_MONTHLY_REPORT_TIMEZONE,
+      payrollSettings: userPayroll ?? null,
       workBlocks: userWorkBlocks,
       habits: userHabits,
       habitLogs: userHabitLogs,
@@ -2393,7 +2622,12 @@ async function processMonthlyReportsCron(
       userId: computed.userId,
       monthKey: computed.monthKey,
       cutoffDateKey: computed.cutoffDateKey,
+      periodStartDateKey: computed.periodStartDateKey,
+      periodEndDateKey: computed.periodEndDateKey,
       workedHolidaysCount: computed.workedHolidaysCount,
+      extraShiftsDaysCount: computed.extraShiftsDaysCount,
+      extraMinutesTotal: computed.extraMinutesTotal,
+      estimatedOvertimePayClp: computed.estimatedOvertimePayClp,
       eventsCount: computed.eventsCount,
       habitsCompletionPercent: computed.habitsCompletionPercent,
       habitsCompletedCount: computed.habitsCompletedCount,
@@ -2422,11 +2656,13 @@ async function processMonthlyReportsCron(
     generatedCount += 1;
   }
 
-  logEvent('info', 'monthly_reports_cron_completed', {
-    monthKey: dueCheck.monthKey,
-    localDateKey,
-    generatedCount,
-  });
+  if (generatedCount > 0) {
+    logEvent('info', 'monthly_reports_cron_completed', {
+      monthKey: currentMonthKey,
+      localDateKey,
+      generatedCount,
+    });
+  }
 }
 
 export default {

@@ -10,6 +10,7 @@ import type {
   UniversityEvaluationStatus,
   WorkBlockAlertMinutes,
   WorkBlockRecord,
+  WorkBlockShiftKind,
   WorkBlockType,
 } from '@organiza/shared/schema';
 import {
@@ -22,6 +23,14 @@ import {
   resolveEffectiveEndDateKey,
   resolveShiftInitial,
 } from '@organiza/shared/shiftInitials';
+import {
+  LEGACY_6X4_SHIFT_TIMES,
+  STANDARD_SHIFTS_6X4,
+  computeExtendedShiftTimes,
+  computeShiftDurationMinutes,
+  detectStandardShiftSlot,
+  isShiftModifiedOrExtra,
+} from '@organiza/shared/shiftTime';
 import {
   localStore,
   createLocalId,
@@ -66,16 +75,21 @@ import {
 } from '../habits/badgeCelebration';
 import {
   CALENDAR_COLORS,
+  DEFAULT_ROTATION_6X4_CONFIG,
   DEFAULT_SHIFT_PRESETS,
   computeRestPeriodsFromBlocks,
+  countLegacyFutureShifts,
   dateKeyAndTimeToEpochMs,
   dateKeyToLocalDate,
+  detectLastRotation6x4State,
   formatDurationShort,
+  isLegacyUnmodifiedFutureShift,
   minutesToTime,
   parseTimeToMinutes,
   shiftDateKeyLocal,
   snapMinutes,
   triggerCalendarHaptic,
+  type LastRotation6x4State,
   type RestPeriodWindow,
   type Rotation6x4Config,
 } from './calendarUtils';
@@ -89,6 +103,10 @@ export interface DayActivityDots {
   isRestDay: boolean;
   shiftInitial?: string | null;
   shiftColor?: string | null;
+  extraMinutes?: number;
+  hasExtraShift?: boolean;
+  hasDoubleShift?: boolean;
+  isSwappedShift?: boolean;
   isHoliday?: boolean;
   holidayShortName?: string | null;
 }
@@ -148,6 +166,12 @@ export interface CreateWorkBlockInput {
   locationOrLink?: string;
   isRecurring?: boolean;
   recurrenceDays?: string | null;
+  shiftKind?: WorkBlockShiftKind;
+  extraMinutes?: number;
+  plannedStartTime?: string | null;
+  plannedEndTime?: string | null;
+  plannedTitle?: string | null;
+  overtimeNotes?: string | null;
   userId?: string;
 }
 
@@ -162,6 +186,42 @@ export interface UpdateWorkBlockInput {
   alertMinutesBefore?: WorkBlockAlertMinutes | null;
   color?: string | null;
   locationOrLink?: string | null;
+  shiftKind?: WorkBlockShiftKind;
+  extraMinutes?: number;
+  plannedStartTime?: string | null;
+  plannedEndTime?: string | null;
+  plannedTitle?: string | null;
+  overtimeNotes?: string | null;
+}
+
+export interface ExtendShiftInput {
+  blockId: string;
+  extraMinutes: number;
+  direction?: 'after' | 'before';
+  customStartTime?: string;
+  customEndTime?: string;
+  notes?: string | null;
+}
+
+export interface SwapShiftInput {
+  blockId: string;
+  newTitle: string;
+  newStartTime: string;
+  newEndTime: string;
+  newColor: string;
+  extraMinutes?: number;
+  notes?: string | null;
+}
+
+export interface AddExtraShiftInput {
+  dateKey: string;
+  kind: 'extra_shift' | 'double_shift';
+  title: string;
+  startTime: string;
+  endTime: string;
+  color: string;
+  extraMinutes?: number;
+  notes?: string | null;
 }
 
 export interface CreateShiftTemplateInput {
@@ -244,6 +304,12 @@ export function insertWorkBlockOfflineFirst(
     isRecurring: input.isRecurring ?? false,
     recurrenceDays:
       input.recurrenceDays ?? (input.isRecurring ? '[1,2,3,4,5]' : null),
+    shiftKind: input.shiftKind ?? 'regular',
+    extraMinutes: Math.max(0, Math.trunc(input.extraMinutes ?? 0)),
+    plannedStartTime: input.plannedStartTime ?? null,
+    plannedEndTime: input.plannedEndTime ?? null,
+    plannedTitle: input.plannedTitle ?? null,
+    overtimeNotes: input.overtimeNotes?.trim() || null,
     isDirty: true,
     deletedAt: null,
     createdAt: now,
@@ -392,7 +458,15 @@ export function useCalendarSchedule(
     }> = [];
     const shiftMap = new Map<
       string,
-      { initial: string; color: string; isRest: boolean }
+      {
+        initial: string;
+        color: string;
+        isRest: boolean;
+        extraMinutes: number;
+        hasExtraShift: boolean;
+        hasDoubleShift: boolean;
+        isSwappedShift: boolean;
+      }
     >();
     const recBlocks: Array<{ block: WorkBlockRecord; days: Set<number> }> = [];
 
@@ -408,15 +482,39 @@ export function useCalendarSchedule(
             initial: resolveShiftInitial(b.title, 'rest'),
             color: b.color || CALENDAR_COLORS.habitEmerald,
             isRest: true,
+            extraMinutes: 0,
+            hasExtraShift: false,
+            hasDoubleShift: false,
+            isSwappedShift: false,
           });
         }
       } else {
         evDates.add(b.dateKey);
         if (b.blockType === 'work_shift') {
+          const prev = shiftMap.get(b.dateKey);
+          const kind = b.shiftKind ?? 'regular';
+          const blockExtra = Math.max(0, Math.trunc(b.extraMinutes ?? 0));
+          const nextExtra = (prev && !prev.isRest ? prev.extraMinutes : 0) + blockExtra;
+          const isExtra = kind === 'extra_shift';
+          const isDouble = kind === 'double_shift';
+          const isSwapped = kind === 'swapped';
+          const nextInitial =
+            prev && !prev.isRest && isDouble
+              ? prev.initial
+              : resolveShiftInitial(b.title, 'shift');
+          const nextColor =
+            prev && !prev.isRest && isDouble
+              ? prev.color
+              : b.color || CALENDAR_COLORS.shiftPurple;
+
           shiftMap.set(b.dateKey, {
-            initial: resolveShiftInitial(b.title, 'shift'),
-            color: b.color || CALENDAR_COLORS.shiftPurple,
+            initial: nextInitial,
+            color: nextColor,
             isRest: false,
+            extraMinutes: nextExtra,
+            hasExtraShift: Boolean(prev?.hasExtraShift || isExtra),
+            hasDoubleShift: Boolean(prev?.hasDoubleShift || isDouble),
+            isSwappedShift: Boolean(prev?.isSwappedShift || isSwapped),
           });
         }
       }
@@ -525,6 +623,10 @@ export function useCalendarSchedule(
               initial: range.shiftInitial,
               color: range.shiftColor,
               isRest: true,
+              extraMinutes: 0,
+              hasExtraShift: false,
+              hasDoubleShift: false,
+              isSwappedShift: false,
             };
           }
         } else {
@@ -534,6 +636,10 @@ export function useCalendarSchedule(
               initial: range.shiftInitial,
               color: range.shiftColor,
               isRest: false,
+              extraMinutes: 0,
+              hasExtraShift: false,
+              hasDoubleShift: false,
+              isSwappedShift: false,
             };
           }
         }
@@ -574,6 +680,10 @@ export function useCalendarSchedule(
                 initial: resolveShiftInitial(entry.block.title, 'shift'),
                 color: entry.block.color || CALENDAR_COLORS.shiftPurple,
                 isRest: false,
+                extraMinutes: 0,
+                hasExtraShift: false,
+                hasDoubleShift: false,
+                isSwappedShift: false,
               };
               break;
             }
@@ -582,6 +692,10 @@ export function useCalendarSchedule(
                 initial: resolveShiftInitial(entry.block.title, 'rest'),
                 color: entry.block.color || CALENDAR_COLORS.habitEmerald,
                 isRest: true,
+                extraMinutes: 0,
+                hasExtraShift: false,
+                hasDoubleShift: false,
+                isSwappedShift: false,
               };
             }
           }
@@ -599,6 +713,10 @@ export function useCalendarSchedule(
         isRestDay,
         shiftInitial: shiftMeta?.initial ?? null,
         shiftColor: shiftMeta?.color ?? null,
+        extraMinutes: shiftMeta?.extraMinutes ?? 0,
+        hasExtraShift: shiftMeta?.hasExtraShift ?? false,
+        hasDoubleShift: shiftMeta?.hasDoubleShift ?? false,
+        isSwappedShift: shiftMeta?.isSwappedShift ?? false,
         isHoliday: Boolean(holiday),
         holidayShortName: holiday?.shortName ?? null,
       };
@@ -622,6 +740,16 @@ export function useCalendarSchedule(
 
   const upcomingRestPeriods = useMemo<RestPeriodWindow[]>(
     () => computeRestPeriodsFromBlocks(allWorkBlocks, todayKey),
+    [allWorkBlocks, todayKey]
+  );
+
+  const lastRotation6x4State = useMemo<LastRotation6x4State | null>(
+    () => detectLastRotation6x4State(allWorkBlocks),
+    [allWorkBlocks]
+  );
+
+  const legacyFutureShiftsCount = useMemo(
+    () => countLegacyFutureShifts(allWorkBlocks, todayKey),
     [allWorkBlocks, todayKey]
   );
 
@@ -1028,6 +1156,27 @@ export function useCalendarSchedule(
         notificationId: scheduleChanged ? null : existing.notificationId,
         color: patch.color !== undefined ? patch.color : existing.color,
         locationOrLink: nextLocation,
+        shiftKind: patch.shiftKind ?? existing.shiftKind ?? 'regular',
+        extraMinutes:
+          patch.extraMinutes !== undefined
+            ? Math.max(0, Math.trunc(patch.extraMinutes))
+            : existing.extraMinutes ?? 0,
+        plannedStartTime:
+          patch.plannedStartTime !== undefined
+            ? patch.plannedStartTime
+            : existing.plannedStartTime ?? null,
+        plannedEndTime:
+          patch.plannedEndTime !== undefined
+            ? patch.plannedEndTime
+            : existing.plannedEndTime ?? null,
+        plannedTitle:
+          patch.plannedTitle !== undefined
+            ? patch.plannedTitle
+            : existing.plannedTitle ?? null,
+        overtimeNotes:
+          patch.overtimeNotes !== undefined
+            ? patch.overtimeNotes?.trim() || null
+            : existing.overtimeNotes ?? null,
         isDirty: true,
         updatedAt: now,
       });
@@ -1452,28 +1601,50 @@ export function useCalendarSchedule(
   const applyRotation6x4Schedule = useCallback(
     (
       config: Rotation6x4Config
-    ): { createdShifts: number; createdRestDays: number; clearedCount: number } => {
+    ): {
+      createdShifts: number;
+      createdRestDays: number;
+      clearedCount: number;
+      preservedExtrasCount: number;
+    } => {
       const startKey = config.startDateKey;
       const horizon = Math.max(1, Math.min(730, Math.round(config.horizonDays || 365)));
       const endKey = shiftDateKeyLocal(startKey, horizon - 1);
       const resolvedUserId = userId || localStore.getActiveUserId();
       let ts = nextMonotonicTimestamp();
       let clearedCount = 0;
+      let preservedExtrasCount = 0;
+      const protectedBaseShiftDates = new Set<string>();
 
-      // 1. Limpiar turnos y descansos 6x4 anteriores en [startKey, endKey] sin afectar otros eventos
+      // 1. Limpiar turnos BASE y descansos 6x4 anteriores en [startKey, endKey],
+      //    protegiendo siempre turnos extras, dobles turnos, permutas y jornadas extendidas
       for (const blk of localStore.getAllWorkBlocks()) {
-        const isManaged6x4Block =
-          blk.blockType === 'work_shift' ||
-          (blk.blockType === 'break' && blk.locationOrLink === 'Descanso 6×4');
-        if (
-          !blk.deletedAt &&
-          isManaged6x4Block &&
-          blk.dateKey >= startKey &&
-          blk.dateKey <= endKey
-        ) {
+        if (blk.deletedAt || blk.dateKey < startKey || blk.dateKey > endKey) {
+          continue;
+        }
+        if (blk.blockType === 'work_shift') {
+          if (isShiftModifiedOrExtra(blk)) {
+            preservedExtrasCount += 1;
+            const kind = blk.shiftKind ?? 'regular';
+            if (kind === 'regular' || kind === 'swapped') {
+              protectedBaseShiftDates.add(blk.dateKey);
+            }
+            continue;
+          }
           if (blk.notificationId) {
             void cancelWorkBlockNotification(blk.notificationId);
           }
+          ts = nextMonotonicTimestamp(Math.max(ts, blk.updatedAt));
+          localStore.updateWorkBlock(blk.id, {
+            deletedAt: ts,
+            isDirty: true,
+            updatedAt: ts,
+          });
+          clearedCount += 1;
+        } else if (
+          blk.blockType === 'break' &&
+          blk.locationOrLink === 'Descanso 6×4'
+        ) {
           ts = nextMonotonicTimestamp(Math.max(ts, blk.updatedAt));
           localStore.updateWorkBlock(blk.id, {
             deletedAt: ts,
@@ -1495,6 +1666,9 @@ export function useCalendarSchedule(
         ts = nextMonotonicTimestamp(ts);
 
         if (cyclePos < 6) {
+          if (protectedBaseShiftDates.has(dateKey)) {
+            continue;
+          }
           const slot =
             cyclePos < 2
               ? config.morning
@@ -1519,6 +1693,12 @@ export function useCalendarSchedule(
             locationOrLink: 'Rotación 6×4',
             isRecurring: false,
             recurrenceDays: null,
+            shiftKind: 'regular',
+            extraMinutes: 0,
+            plannedStartTime: null,
+            plannedEndTime: null,
+            plannedTitle: null,
+            overtimeNotes: null,
             isDirty: true,
             deletedAt: null,
             createdAt: ts,
@@ -1549,6 +1729,12 @@ export function useCalendarSchedule(
             locationOrLink: 'Descanso 6×4',
             isRecurring: false,
             recurrenceDays: null,
+            shiftKind: 'regular',
+            extraMinutes: 0,
+            plannedStartTime: null,
+            plannedEndTime: null,
+            plannedTitle: null,
+            overtimeNotes: null,
             isDirty: true,
             deletedAt: null,
             createdAt: ts,
@@ -1567,10 +1753,284 @@ export function useCalendarSchedule(
         scheduleWorkBlockAlertAsync(blk);
       }
 
-      return { createdShifts, createdRestDays, clearedCount };
+      return {
+        createdShifts,
+        createdRestDays,
+        clearedCount,
+        preservedExtrasCount,
+      };
     },
     [userId]
   );
+
+  const extendRotation6x4ByOneYear = useCallback(
+    (
+      overrideConfig?: Partial<Rotation6x4Config>
+    ): {
+      ok: boolean;
+      startDateKey: string;
+      endDateKey: string;
+      createdShifts: number;
+      createdRestDays: number;
+      preservedExtrasCount: number;
+    } => {
+      const detected = detectLastRotation6x4State(localStore.getAllWorkBlocks());
+      if (!detected) {
+        return {
+          ok: false,
+          startDateKey: selectedDateKey,
+          endDateKey: selectedDateKey,
+          createdShifts: 0,
+          createdRestDays: 0,
+          preservedExtrasCount: 0,
+        };
+      }
+
+      const defaults = DEFAULT_ROTATION_6X4_CONFIG(detected.nextStartDateKey);
+      const mergedConfig: Rotation6x4Config = {
+        ...defaults,
+        startDateKey: detected.nextStartDateKey,
+        cycleStartDayIndex: detected.nextCycleStartDayIndex,
+        horizonDays: 365,
+        alertMinutesBefore:
+          overrideConfig?.alertMinutesBefore !== undefined
+            ? overrideConfig.alertMinutesBefore
+            : detected.alertMinutesBefore,
+        morning: {
+          ...defaults.morning,
+          color: detected.morningColor,
+          ...(overrideConfig?.morning ?? {}),
+        },
+        afternoon: {
+          ...defaults.afternoon,
+          color: detected.afternoonColor,
+          ...(overrideConfig?.afternoon ?? {}),
+        },
+        night: {
+          ...defaults.night,
+          color: detected.nightColor,
+          ...(overrideConfig?.night ?? {}),
+        },
+        rest: {
+          ...defaults.rest,
+          enabled:
+            overrideConfig?.rest?.enabled !== undefined
+              ? overrideConfig.rest.enabled
+              : detected.restEnabled,
+          color: overrideConfig?.rest?.color ?? detected.restColor,
+        },
+      };
+
+      const res = applyRotation6x4Schedule(mergedConfig);
+      return {
+        ok: true,
+        startDateKey: detected.nextStartDateKey,
+        endDateKey: detected.nextEndDateKey,
+        createdShifts: res.createdShifts,
+        createdRestDays: res.createdRestDays,
+        preservedExtrasCount: res.preservedExtrasCount,
+      };
+    },
+    [applyRotation6x4Schedule, selectedDateKey]
+  );
+
+  const migrateLegacyFutureShiftsToStandard = useCallback((): number => {
+    let ts = nextMonotonicTimestamp();
+    let updatedCount = 0;
+
+    for (const blk of localStore.getAllWorkBlocks()) {
+      if (!isLegacyUnmodifiedFutureShift(blk, todayKey)) continue;
+      const slot = detectStandardShiftSlot(blk.title);
+      if (!slot) continue;
+      const std = STANDARD_SHIFTS_6X4[slot];
+      ts = nextMonotonicTimestamp(Math.max(ts, blk.updatedAt));
+      localStore.updateWorkBlock(blk.id, {
+        startTime: std.startTime,
+        endTime: std.endTime,
+        isDirty: true,
+        updatedAt: ts,
+      });
+      updatedCount += 1;
+    }
+
+    // También actualizar plantillas legadas si siguen en 06-14 / 14-22 / 22-06
+    for (const tpl of localStore.getShiftTemplates()) {
+      const slot = detectStandardShiftSlot(tpl.name);
+      if (!slot) continue;
+      const legacy = LEGACY_6X4_SHIFT_TIMES[slot];
+      if (tpl.startTime === legacy.startTime && tpl.endTime === legacy.endTime) {
+        const std = STANDARD_SHIFTS_6X4[slot];
+        ts = nextMonotonicTimestamp(Math.max(ts, tpl.updatedAt));
+        localStore.updateShiftTemplate(tpl.id, {
+          startTime: std.startTime,
+          endTime: std.endTime,
+          isDirty: true,
+          updatedAt: ts,
+        });
+      }
+    }
+
+    if (updatedCount > 0) {
+      triggerCalendarHaptic('success');
+      notifyDatabaseChanged();
+      triggerBackgroundSync();
+    }
+    return updatedCount;
+  }, [todayKey]);
+
+  const extendShiftOnDate = useCallback((input: ExtendShiftInput): boolean => {
+    const existing = localStore.getWorkBlockById(input.blockId);
+    if (!existing || existing.deletedAt || existing.blockType !== 'work_shift') {
+      return false;
+    }
+
+    const baseStart = existing.plannedStartTime || existing.startTime;
+    const baseEnd = existing.plannedEndTime || existing.endTime;
+    const baseTitle = existing.plannedTitle || existing.title;
+    const safeExtra = Math.max(0, Math.round(input.extraMinutes));
+
+    const computedTimes =
+      input.customStartTime && input.customEndTime
+        ? {
+            startTime: input.customStartTime,
+            endTime: input.customEndTime,
+          }
+        : computeExtendedShiftTimes(
+            baseStart,
+            baseEnd,
+            safeExtra,
+            input.direction ?? 'after'
+          );
+
+    const now = nextMonotonicTimestamp(existing.updatedAt);
+    localStore.updateWorkBlock(existing.id, {
+      startTime: computedTimes.startTime,
+      endTime: computedTimes.endTime,
+      extraMinutes: safeExtra,
+      plannedStartTime: safeExtra > 0 || existing.shiftKind === 'swapped' ? baseStart : null,
+      plannedEndTime: safeExtra > 0 || existing.shiftKind === 'swapped' ? baseEnd : null,
+      plannedTitle: safeExtra > 0 || existing.shiftKind === 'swapped' ? baseTitle : null,
+      overtimeNotes:
+        input.notes !== undefined
+          ? input.notes?.trim() || null
+          : existing.overtimeNotes ?? null,
+      isDirty: true,
+      updatedAt: now,
+    });
+
+    triggerCalendarHaptic('success');
+    notifyDatabaseChanged();
+    triggerBackgroundSync();
+    return true;
+  }, []);
+
+  const swapShiftOnDate = useCallback((input: SwapShiftInput): boolean => {
+    const existing = localStore.getWorkBlockById(input.blockId);
+    if (!existing || existing.deletedAt || existing.blockType !== 'work_shift') {
+      return false;
+    }
+
+    const baseStart = existing.plannedStartTime || existing.startTime;
+    const baseEnd = existing.plannedEndTime || existing.endTime;
+    const baseTitle = existing.plannedTitle || existing.title;
+    const safeExtra = Math.max(0, Math.round(input.extraMinutes ?? 0));
+    const now = nextMonotonicTimestamp(existing.updatedAt);
+
+    localStore.updateWorkBlock(existing.id, {
+      title: input.newTitle.trim() || existing.title,
+      startTime: input.newStartTime,
+      endTime: input.newEndTime,
+      color: input.newColor,
+      shiftKind: 'swapped',
+      extraMinutes: safeExtra,
+      plannedStartTime: baseStart,
+      plannedEndTime: baseEnd,
+      plannedTitle: baseTitle,
+      overtimeNotes: input.notes?.trim() || null,
+      isDirty: true,
+      updatedAt: now,
+    });
+
+    triggerCalendarHaptic('success');
+    notifyDatabaseChanged();
+    triggerBackgroundSync();
+    return true;
+  }, []);
+
+  const addExtraOrDoubleShift = useCallback(
+    (input: AddExtraShiftInput): WorkBlockRecord => {
+      const duration = computeShiftDurationMinutes(input.startTime, input.endTime);
+      const safeExtra = Math.max(
+        0,
+        Math.round(
+          input.extraMinutes !== undefined ? input.extraMinutes : duration
+        )
+      );
+      const created = insertWorkBlockOfflineFirst({
+        title: input.title.trim() || 'Turno Extra',
+        blockType: 'work_shift',
+        dateKey: input.dateKey,
+        startTime: input.startTime,
+        endTime: input.endTime,
+        isAllDay: false,
+        alertMinutesBefore: 60,
+        color: input.color,
+        locationOrLink:
+          input.kind === 'double_shift' ? 'Doble turno' : 'Turno extra',
+        shiftKind: input.kind,
+        extraMinutes: safeExtra,
+        overtimeNotes: input.notes?.trim() || null,
+        userId,
+      });
+      triggerCalendarHaptic('success');
+      return created;
+    },
+    [userId]
+  );
+
+  const revertShiftAdjustment = useCallback((blockId: string): boolean => {
+    const existing = localStore.getWorkBlockById(blockId);
+    if (!existing || existing.deletedAt) return false;
+
+    const kind = existing.shiftKind ?? 'regular';
+    const now = nextMonotonicTimestamp(existing.updatedAt);
+
+    if (kind === 'extra_shift' || kind === 'double_shift') {
+      if (existing.notificationId) {
+        void cancelWorkBlockNotification(existing.notificationId);
+      }
+      localStore.updateWorkBlock(blockId, {
+        deletedAt: now,
+        isDirty: true,
+        updatedAt: now,
+      });
+    } else {
+      const restoredTitle = existing.plannedTitle || existing.title;
+      const restoredSlot = detectStandardShiftSlot(restoredTitle);
+      const restoredColor = restoredSlot
+        ? STANDARD_SHIFTS_6X4[restoredSlot].color
+        : existing.color;
+      localStore.updateWorkBlock(blockId, {
+        title: restoredTitle,
+        startTime: existing.plannedStartTime || existing.startTime,
+        endTime: existing.plannedEndTime || existing.endTime,
+        color: restoredColor,
+        shiftKind: 'regular',
+        extraMinutes: 0,
+        plannedStartTime: null,
+        plannedEndTime: null,
+        plannedTitle: null,
+        overtimeNotes: null,
+        isDirty: true,
+        updatedAt: now,
+      });
+    }
+
+    triggerCalendarHaptic('light');
+    notifyDatabaseChanged();
+    triggerBackgroundSync();
+    return true;
+  }, []);
 
   const clearFutureShifts = useCallback(
     (startDateKey: string, horizonDays = 365): number => {
@@ -1689,6 +2149,18 @@ export function useCalendarSchedule(
     [allWorkBlocks]
   );
 
+  const getShiftBlocksForDate = useCallback(
+    (dateKey: string): WorkBlockRecord[] => {
+      return allWorkBlocks
+        .filter(
+          (b) =>
+            !b.deletedAt && b.dateKey === dateKey && b.blockType === 'work_shift'
+        )
+        .sort((a, b) => a.startTime.localeCompare(b.startTime));
+    },
+    [allWorkBlocks]
+  );
+
   const bringOverdueReminderToNow = useCallback(
     (taskId: string) => {
       const targetMin = snapMinutes(nowMinutes, 15);
@@ -1754,10 +2226,13 @@ export function useCalendarSchedule(
     liveNextUp,
     shiftTemplates,
     upcomingRestPeriods,
+    lastRotation6x4State,
+    legacyFutureShiftsCount,
     timelineItems,
     reminderDateKeys,
     getDayActivityDots,
     getShiftBlockForDate,
+    getShiftBlocksForDate,
     addWorkBlock,
     updateWorkBlock,
     removeWorkBlock,
@@ -1775,6 +2250,12 @@ export function useCalendarSchedule(
     paintShiftOnDate,
     paintShiftOnWeekdays,
     applyRotation6x4Schedule,
+    extendRotation6x4ByOneYear,
+    migrateLegacyFutureShiftsToStandard,
+    extendShiftOnDate,
+    swapShiftOnDate,
+    addExtraOrDoubleShift,
+    revertShiftAdjustment,
     clearFutureShifts,
   };
 }

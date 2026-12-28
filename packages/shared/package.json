@@ -11,10 +11,13 @@
     "./habitStreak": "./src/habitStreak.ts",
     "./chileHolidays": "./src/chileHolidays.ts",
     "./shiftInitials": "./src/shiftInitials.ts",
+    "./shiftTime": "./src/shiftTime.ts",
+    "./payrollPeriod": "./src/payrollPeriod.ts",
     "./monthlyReports": "./src/monthlyReports.ts"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test tests/overtimePayroll.test.ts"
   },
   "dependencies": {
     "drizzle-orm": "^0.45.2"

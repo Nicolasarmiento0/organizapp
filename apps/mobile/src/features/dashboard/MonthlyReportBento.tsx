@@ -18,6 +18,10 @@ import {
   type NextMonthlyReportInfo,
 } from '@organiza/shared/monthlyReports';
 import {
+  formatClpAmount,
+  formatExtraMinutesLabel,
+} from '@organiza/shared/shiftTime';
+import {
   ArrowUpRight,
   Bell,
   Calendar,
@@ -28,6 +32,10 @@ import {
   Flame,
   GraduationCap,
   PieChart,
+  Plus,
+  Wallet,
+  Wrench,
+  Zap,
 } from '../../components/icons';
 import { LiquidGlassCard } from '../../components/glass/LiquidGlassCard';
 import { MacIconBadge } from '../../components/glass/MacIconBadge';
@@ -38,6 +46,7 @@ export interface MonthlyReportBentoProps {
   reports: MonthlyReportRecord[];
   selectedReport: MonthlyReportRecord | null;
   selectedDetails: MonthlyReportDetails;
+  isSelectedReportLive?: boolean;
   canGoPrev: boolean;
   canGoNext: boolean;
   nextReportInfo: NextMonthlyReportInfo;
@@ -45,6 +54,8 @@ export interface MonthlyReportBentoProps {
   onNextMonth: () => void;
   onSelectMonth: (monthKey: string) => void;
   onOpenDetail: () => void;
+  onOpenPayrollSettings?: () => void;
+  onOpenQuickExtra?: () => void;
 }
 
 function webPointer(): ViewStyle | undefined {
@@ -57,6 +68,7 @@ export const MonthlyReportBento: React.FC<MonthlyReportBentoProps> = ({
   reports,
   selectedReport,
   selectedDetails,
+  isSelectedReportLive = false,
   canGoPrev,
   canGoNext,
   nextReportInfo,
@@ -64,6 +76,8 @@ export const MonthlyReportBento: React.FC<MonthlyReportBentoProps> = ({
   onNextMonth,
   onSelectMonth,
   onOpenDetail,
+  onOpenPayrollSettings,
+  onOpenQuickExtra,
 }) => {
   const { theme, isDark } = useTheme();
   const { width } = useWindowDimensions();
@@ -90,8 +104,7 @@ export const MonthlyReportBento: React.FC<MonthlyReportBentoProps> = ({
                 Reporte Mensual
               </Text>
               <Text style={[styles.emptyMessage, { color: theme.textSecondary }]}>
-                Aquí estarán tus reportes mensuales. Se generan automáticamente el
-                30 de cada mes (28 en febrero) para que puedas revisarlos mes a mes.
+                Aquí estarán tus reportes mensuales con horas extras, feriados trabajados y cálculo estimado en CLP. Cierre por defecto el día 28 (modificable).
               </Text>
             </View>
           </View>
@@ -116,6 +129,26 @@ export const MonthlyReportBento: React.FC<MonthlyReportBentoProps> = ({
   }
 
   const hasWorkedHolidays = selectedReport.workedHolidaysCount > 0;
+  const otSummary = selectedDetails.overtimeSummary;
+  const extraMinutesTotal =
+    otSummary.totalExtraMinutes || selectedReport.extraMinutesTotal || 0;
+  const extraDaysCount =
+    otSummary.extraDaysCount || selectedReport.extraShiftsDaysCount || 0;
+  const estimatedPayClp =
+    otSummary.estimatedExtraPayClp || selectedReport.estimatedOvertimePayClp || 0;
+  const hasOvertime = extraMinutesTotal > 0;
+
+  const periodStartKey =
+    selectedDetails.payrollPeriod?.startDateKey ??
+    selectedReport.periodStartDateKey;
+  const periodEndKey =
+    selectedDetails.payrollPeriod?.endDateKey ??
+    selectedReport.periodEndDateKey ??
+    selectedReport.cutoffDateKey;
+  const periodRangeLabel = periodStartKey
+    ? `${formatShortDateKeyEs(periodStartKey)} – ${formatShortDateKeyEs(periodEndKey)}`
+    : `Corte ${formatShortDateKeyEs(periodEndKey)}`;
+
   const evalsAllDone =
     selectedReport.evaluationsTotal > 0 &&
     selectedReport.evaluationsCompleted >= selectedReport.evaluationsTotal;
@@ -131,8 +164,16 @@ export const MonthlyReportBento: React.FC<MonthlyReportBentoProps> = ({
     ? 'rgba(245, 158, 11, 0.34)'
     : 'rgba(217, 119, 6, 0.28)';
 
+  const overtimeAccent = isDark ? '#34D399' : '#059669';
+  const overtimeBg = isDark
+    ? 'rgba(16, 185, 129, 0.14)'
+    : 'rgba(5, 150, 105, 0.09)';
+  const overtimeBorder = isDark
+    ? 'rgba(52, 211, 153, 0.34)'
+    : 'rgba(5, 150, 105, 0.28)';
+
   const kpiTileWidth = isDesktop
-    ? ('18.8%' as const)
+    ? ('15.6%' as const)
     : isTabletOrWide
       ? ('31.8%' as const)
       : ('48.2%' as const);
@@ -171,17 +212,71 @@ export const MonthlyReportBento: React.FC<MonthlyReportBentoProps> = ({
                   {formatMonthKeyLongEs(selectedReport.monthKey)}
                 </Text>
               </View>
+              {isSelectedReportLive ? (
+                <View
+                  style={[
+                    styles.livePill,
+                    {
+                      backgroundColor: overtimeBg,
+                      borderColor: overtimeBorder,
+                    },
+                  ]}
+                >
+                  <Text style={[styles.livePillText, { color: overtimeAccent }]}>
+                    En vivo
+                  </Text>
+                </View>
+              ) : null}
             </View>
             <Text style={[styles.cardSubtitle, { color: theme.textSecondary }]}>
-              Corte {formatShortDateKeyEs(selectedReport.cutoffDateKey)} ·{' '}
-              {reports.length === 1
-                ? '1 reporte guardado'
-                : `${reports.length} meses disponibles`}
+              Período laboral: {periodRangeLabel} · Tarifa extra{' '}
+              {formatClpAmount(otSummary.overtimeHourlyRate)}/h
             </Text>
           </View>
         </View>
 
         <View style={styles.controlsRow}>
+          {onOpenQuickExtra ? (
+            <Pressable
+              onPress={onOpenQuickExtra}
+              style={({ pressed }) => [
+                styles.quickActionBtn,
+                {
+                  backgroundColor: overtimeBg,
+                  borderColor: overtimeBorder,
+                },
+                pressed && { opacity: 0.82 },
+                webPointer(),
+              ]}
+              accessibilityLabel="Registrar turno extra o extensión"
+            >
+              <Plus size={13} color={overtimeAccent} strokeWidth={2.4} />
+              <Text
+                style={[styles.quickActionBtnText, { color: overtimeAccent }]}
+                numberOfLines={1}
+              >
+                Extra
+              </Text>
+            </Pressable>
+          ) : null}
+
+          {onOpenPayrollSettings ? (
+            <Pressable
+              onPress={onOpenPayrollSettings}
+              style={({ pressed }) => [
+                styles.iconActionBtn,
+                {
+                  backgroundColor: theme.card,
+                  borderColor: theme.glassBorder,
+                },
+                pressed && { opacity: 0.82 },
+                webPointer(),
+              ]}
+              accessibilityLabel="Configurar cierre de mes y tarifa CLP"
+            >
+              <Wrench size={13} color={theme.textSecondary} strokeWidth={2} />
+            </Pressable>
+          ) : null}
           {/* Selector mes a mes */}
           <View
             style={[
@@ -368,8 +463,56 @@ export const MonthlyReportBento: React.FC<MonthlyReportBentoProps> = ({
         </View>
       </Pressable>
 
-      {/* Grilla de 5 métricas clave del mes */}
+      {/* Grilla de 6 métricas clave del mes (Horas Extras & CLP + Feriados + Eventos + Hábitos + Eval + Rec) */}
       <View style={styles.kpiGrid}>
+        {/* 0. Horas Extras y Pago Estimado CLP */}
+        <Pressable
+          onPress={onOpenDetail}
+          style={[
+            styles.kpiTile,
+            {
+              width: isDesktop
+                ? '22%'
+                : isTabletOrWide
+                  ? '31.8%'
+                  : '100%',
+              backgroundColor: hasOvertime ? overtimeBg : theme.cardElevated,
+              borderColor: hasOvertime ? overtimeBorder : theme.glassBorder,
+            },
+            webPointer(),
+          ]}
+        >
+          <View style={styles.kpiTopRow}>
+            <Text style={[styles.kpiLabel, { color: theme.textSecondary }]}>
+              Horas Extras
+            </Text>
+            {hasOvertime ? (
+              <Wallet size={14} color={overtimeAccent} strokeWidth={2} />
+            ) : (
+              <Zap size={14} color={theme.textMuted} strokeWidth={2} />
+            )}
+          </View>
+          <Text
+            style={[
+              styles.kpiValue,
+              { color: hasOvertime ? overtimeAccent : theme.textPrimary },
+            ]}
+            numberOfLines={1}
+          >
+            {hasOvertime
+              ? `${formatExtraMinutesLabel(extraMinutesTotal, false)} · ${formatClpAmount(estimatedPayClp)}`
+              : '0h'}
+          </Text>
+          <Text
+            style={[styles.kpiMeta, { color: theme.textSecondary }]}
+            numberOfLines={1}
+          >
+            {hasOvertime
+              ? `${extraDaysCount} ${extraDaysCount === 1 ? 'día' : 'días'} · ${formatClpAmount(otSummary.overtimeHourlyRate)}/h`
+              : 'Sin extras en el período'}
+          </Text>
+        </Pressable>
+
         {/* 1. Feriados trabajados */}
         <Pressable
           onPress={onOpenDetail}
@@ -551,11 +694,7 @@ export const MonthlyReportBento: React.FC<MonthlyReportBentoProps> = ({
           style={[
             styles.kpiTile,
             {
-              width: isDesktop
-                ? '18.8%'
-                : isTabletOrWide
-                  ? '31.8%'
-                  : '100%',
+              width: kpiTileWidth,
               backgroundColor: theme.cardElevated,
               borderColor: theme.glassBorder,
             },
@@ -681,11 +820,43 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
   },
+  livePill: {
+    paddingHorizontal: 8,
+    paddingVertical: 2.5,
+    borderRadius: radii.pill,
+    borderWidth: 1,
+  },
+  livePillText: {
+    fontSize: 10.5,
+    fontWeight: '700',
+  },
   controlsRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
-    gap: spacing.sm,
+    gap: 6,
     flexShrink: 0,
+  },
+  quickActionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    height: 32,
+    borderRadius: radii.pill,
+    borderWidth: 1,
+  },
+  quickActionBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  iconActionBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   segmentedNav: {
     flexDirection: 'row',

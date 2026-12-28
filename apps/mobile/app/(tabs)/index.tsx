@@ -55,10 +55,15 @@ import {
   MiniCalendarBento,
   MonthlyReportBento,
   MonthlyReportDetailModal,
+  PayrollSettingsModal,
   ProgressRing,
   useDashboardData,
   useMonthlyReports,
 } from '../../src/features/dashboard';
+import {
+  ShiftAdjustmentModal,
+  useCalendarSchedule,
+} from '../../src/features/calendar';
 import {
   AnimatedBadgeMedallion,
   BinaryHabitDayPickerModal,
@@ -256,18 +261,33 @@ export default function DashboardBentoScreen() {
     reports: monthlyReports,
     selectedReport: selectedMonthlyReport,
     selectedDetails: selectedMonthlyDetails,
+    selectedMonthKey: selectedMonthlyReportKey,
+    isSelectedReportLive,
+    payrollConfig,
     canGoPrev: canGoPrevMonthlyReport,
     canGoNext: canGoNextMonthlyReport,
     nextReportInfo: nextMonthlyReportInfo,
     goToPrevReport: goToPrevMonthlyReport,
     goToNextReport: goToNextMonthlyReport,
     selectReportMonth: selectMonthlyReportMonth,
+    savePayrollSettings,
+    updateMonthCutoffOverride,
   } = useMonthlyReports(activeUserId);
+
+  const {
+    extendShiftOnDate,
+    swapShiftOnDate,
+    addExtraOrDoubleShift,
+    revertShiftAdjustment,
+  } = useCalendarSchedule(todayKey, activeUserId);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [activityFilter, setActivityFilter] = useState<ActivityFilter>('all');
   const [dayPickerHabitId, setDayPickerHabitId] = useState<string | null>(null);
   const [monthlyReportDetailOpen, setMonthlyReportDetailOpen] = useState(false);
+  const [payrollSettingsOpen, setPayrollSettingsOpen] = useState(false);
+  const [dashboardShiftAdjustDateKey, setDashboardShiftAdjustDateKey] =
+    useState<string | null>(null);
   const dayPickerHabit = useMemo(
     () => allEnrichedHabits.find((h) => h.id === dayPickerHabitId) ?? null,
     [allEnrichedHabits, dayPickerHabitId]
@@ -848,11 +868,12 @@ export default function DashboardBentoScreen() {
           </View>
         </View>
 
-        {/* 2b. REPORTE MENSUAL (INFORMACIÓN RELEVANTE · CORTE DÍA 30 / 28 FEB) */}
+        {/* 2b. REPORTE MENSUAL (HORAS EXTRAS CLP, FERIADOS Y CORTE MODIFICABLE) */}
         <MonthlyReportBento
           reports={monthlyReports}
           selectedReport={selectedMonthlyReport}
           selectedDetails={selectedMonthlyDetails}
+          isSelectedReportLive={isSelectedReportLive}
           canGoPrev={canGoPrevMonthlyReport}
           canGoNext={canGoNextMonthlyReport}
           nextReportInfo={nextMonthlyReportInfo}
@@ -860,6 +881,8 @@ export default function DashboardBentoScreen() {
           onNextMonth={goToNextMonthlyReport}
           onSelectMonth={selectMonthlyReportMonth}
           onOpenDetail={() => setMonthlyReportDetailOpen(true)}
+          onOpenPayrollSettings={() => setPayrollSettingsOpen(true)}
+          onOpenQuickExtra={() => setDashboardShiftAdjustDateKey(selectedDateKey)}
         />
 
         {/* 3. FILA BENTO 2: HÁBITOS + PREMIOS | ACTIVIDADES + NOTAS */}
@@ -1552,12 +1575,40 @@ export default function DashboardBentoScreen() {
         reports={monthlyReports}
         selectedReport={selectedMonthlyReport}
         selectedDetails={selectedMonthlyDetails}
+        isSelectedReportLive={isSelectedReportLive}
         canGoPrev={canGoPrevMonthlyReport}
         canGoNext={canGoNextMonthlyReport}
         onPrevMonth={goToPrevMonthlyReport}
         onNextMonth={goToNextMonthlyReport}
         onSelectMonth={selectMonthlyReportMonth}
+        onOpenPayrollSettings={() => {
+          setMonthlyReportDetailOpen(false);
+          setPayrollSettingsOpen(true);
+        }}
+        onOpenShiftAdjustment={(dk) => setDashboardShiftAdjustDateKey(dk)}
         onClose={() => setMonthlyReportDetailOpen(false)}
+      />
+
+      <PayrollSettingsModal
+        visible={payrollSettingsOpen}
+        config={payrollConfig}
+        selectedMonthKey={selectedMonthlyReportKey}
+        onSaveSettings={savePayrollSettings}
+        onUpdateMonthCutoff={updateMonthCutoffOverride}
+        onClose={() => setPayrollSettingsOpen(false)}
+      />
+
+      <ShiftAdjustmentModal
+        visible={Boolean(dashboardShiftAdjustDateKey)}
+        initialDateKey={dashboardShiftAdjustDateKey ?? selectedDateKey}
+        todayKey={todayKey}
+        allWorkBlocks={allWorkBlocks}
+        overtimeHourlyRate={payrollConfig.effectiveOvertimeHourlyRate}
+        onExtendShift={extendShiftOnDate}
+        onSwapShift={swapShiftOnDate}
+        onAddExtraOrDoubleShift={addExtraOrDoubleShift}
+        onRevertShift={revertShiftAdjustment}
+        onClose={() => setDashboardShiftAdjustDateKey(null)}
       />
     </PlatformSafeAreaView>
   );

@@ -82,6 +82,7 @@ export interface CalendarEventModalProps {
     locationOrLink: string;
   }) => void;
   onDelete?: (blockId: string) => void;
+  onOpenShiftAdjustment?: (dateKey: string) => void;
 }
 
 type DatePickerTarget = 'start' | 'end' | null;
@@ -154,6 +155,7 @@ export const CalendarEventModal: React.FC<CalendarEventModalProps> = ({
   onClose,
   onSave,
   onDelete,
+  onOpenShiftAdjustment,
 }) => {
   const { theme, isDark } = useTheme();
   const { height: windowHeight } = useWindowDimensions();
@@ -467,6 +469,43 @@ export const CalendarEventModal: React.FC<CalendarEventModalProps> = ({
                 },
               ]}
             />
+
+            {/* Acceso directo a Horas Extras / Modificar Turno cuando es turno laboral o día libre */}
+            {onOpenShiftAdjustment &&
+            (blockType === 'work_shift' || blockType === 'break') ? (
+              <Pressable
+                onPress={() => {
+                  triggerCalendarHaptic('selection');
+                  onClose();
+                  onOpenShiftAdjustment(startDateKey);
+                }}
+                style={[
+                  styles.overtimeShortcutBtn,
+                  {
+                    backgroundColor: CALENDAR_COLORS.coralSoft,
+                    borderColor: CALENDAR_COLORS.coralBorder,
+                  },
+                ]}
+              >
+                <Zap size={14} color={CALENDAR_COLORS.coral} strokeWidth={2.2} />
+                <Text
+                  style={[
+                    styles.overtimeShortcutText,
+                    { color: CALENDAR_COLORS.coral },
+                  ]}
+                  numberOfLines={1}
+                >
+                  {blockType === 'break'
+                    ? 'Agregar turno extra en este día libre'
+                    : 'Extender horas extras, permutar o doble turno'}
+                </Text>
+                <ChevronRight
+                  size={14}
+                  color={CALENDAR_COLORS.coral}
+                  strokeWidth={2.2}
+                />
+              </Pressable>
+            ) : null}
 
             {/* Selector libre de Fechas (Inicio y Fin · Soporta varios días) */}
             <View style={styles.sectionBlock}>
@@ -1198,6 +1237,21 @@ const styles = StyleSheet.create({
     height: 46,
     fontSize: Platform.OS === 'web' ? 16 : 15,
     fontWeight: '600',
+  },
+  overtimeShortcutBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: radii.md,
+    borderWidth: 1,
+  },
+  overtimeShortcutText: {
+    flex: 1,
+    fontSize: 12.5,
+    fontWeight: '700',
   },
   sectionBlock: {
     gap: 6,

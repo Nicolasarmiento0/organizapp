@@ -5,7 +5,21 @@ import type {
   WorkBlockRecord,
   WorkBlockType,
 } from '@organiza/shared/schema';
+import {
+  STANDARD_SHIFTS_6X4,
+  countLegacyFutureShifts,
+  detectLastRotation6x4State,
+  isLegacyUnmodifiedFutureShift,
+  type LastRotation6x4State,
+} from '@organiza/shared/shiftTime';
 import { getTodayDateKey } from '../../db/client';
+
+export {
+  countLegacyFutureShifts,
+  detectLastRotation6x4State,
+  isLegacyUnmodifiedFutureShift,
+  type LastRotation6x4State,
+};
 
 export const CALENDAR_COLORS = {
   coral: '#FA6B6B',
@@ -212,22 +226,22 @@ export const DEFAULT_ROTATION_6X4_CONFIG = (
   horizonDays: 365,
   alertMinutesBefore: 60,
   morning: {
-    title: 'Turno Mañana',
-    startTime: '06:00',
-    endTime: '14:00',
-    color: '#F59E0B',
+    title: STANDARD_SHIFTS_6X4.morning.title,
+    startTime: STANDARD_SHIFTS_6X4.morning.startTime,
+    endTime: STANDARD_SHIFTS_6X4.morning.endTime,
+    color: STANDARD_SHIFTS_6X4.morning.color,
   },
   afternoon: {
-    title: 'Turno Tarde',
-    startTime: '14:00',
-    endTime: '22:00',
-    color: '#FA6B6B',
+    title: STANDARD_SHIFTS_6X4.afternoon.title,
+    startTime: STANDARD_SHIFTS_6X4.afternoon.startTime,
+    endTime: STANDARD_SHIFTS_6X4.afternoon.endTime,
+    color: STANDARD_SHIFTS_6X4.afternoon.color,
   },
   night: {
-    title: 'Turno Noche',
-    startTime: '22:00',
-    endTime: '06:00',
-    color: '#7C3AED',
+    title: STANDARD_SHIFTS_6X4.night.title,
+    startTime: STANDARD_SHIFTS_6X4.night.startTime,
+    endTime: STANDARD_SHIFTS_6X4.night.endTime,
+    color: STANDARD_SHIFTS_6X4.night.color,
   },
   rest: {
     enabled: true,
@@ -245,26 +259,26 @@ export const DEFAULT_SHIFT_PRESETS: ReadonlyArray<{
   locationOrLink: string;
 }> = [
   {
-    name: 'Turno Mañana',
-    startTime: '06:00',
-    endTime: '14:00',
-    color: '#F59E0B',
+    name: STANDARD_SHIFTS_6X4.morning.title,
+    startTime: STANDARD_SHIFTS_6X4.morning.startTime,
+    endTime: STANDARD_SHIFTS_6X4.morning.endTime,
+    color: STANDARD_SHIFTS_6X4.morning.color,
     alertMinutesBefore: 60,
     locationOrLink: 'Turno matutino',
   },
   {
-    name: 'Turno Tarde',
-    startTime: '14:00',
-    endTime: '22:00',
-    color: '#FA6B6B',
+    name: STANDARD_SHIFTS_6X4.afternoon.title,
+    startTime: STANDARD_SHIFTS_6X4.afternoon.startTime,
+    endTime: STANDARD_SHIFTS_6X4.afternoon.endTime,
+    color: STANDARD_SHIFTS_6X4.afternoon.color,
     alertMinutesBefore: 60,
     locationOrLink: 'Turno vespertino',
   },
   {
-    name: 'Turno Noche',
-    startTime: '22:00',
-    endTime: '06:00',
-    color: '#7C3AED',
+    name: STANDARD_SHIFTS_6X4.night.title,
+    startTime: STANDARD_SHIFTS_6X4.night.startTime,
+    endTime: STANDARD_SHIFTS_6X4.night.endTime,
+    color: STANDARD_SHIFTS_6X4.night.color,
     alertMinutesBefore: 60,
     locationOrLink: 'Turno nocturno',
   },

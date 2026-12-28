@@ -29,13 +29,17 @@ import {
   Flag,
   GraduationCap,
   Plus,
+  Zap,
 } from '../../src/components/icons';
+import { formatExtraMinutesLabel } from '@organiza/shared/shiftTime';
+import { resolveEffectivePayrollConfig } from '@organiza/shared/payrollPeriod';
 import { LiquidGlassCard } from '../../src/components/glass/LiquidGlassCard';
 import {
   ALERT_OPTIONS,
   CALENDAR_COLORS,
   CalendarEventModal,
   CalendarHeaderStrip,
+  ShiftAdjustmentModal,
   ShiftPainterSheet,
   TimelineCanvas,
   UnscheduledTraySheet,
@@ -65,7 +69,7 @@ import {
   useUniversityManager,
   type UniversityEvaluationSavePayload,
 } from '../../src/features/university';
-import { getTodayDateKey } from '../../src/db/client';
+import { getTodayDateKey, localStore } from '../../src/db/client';
 import { authClient, resolveActiveUserId } from '../../src/services/authClient';
 import {
   iconMetrics,
@@ -127,6 +131,8 @@ export default function CalendarScheduleScreen() {
     liveNextUp,
     shiftTemplates,
     upcomingRestPeriods,
+    lastRotation6x4State,
+    legacyFutureShiftsCount,
     getDayActivityDots,
     getShiftBlockForDate,
     addWorkBlock,
@@ -146,8 +152,19 @@ export default function CalendarScheduleScreen() {
     paintShiftOnDate,
     paintShiftOnWeekdays,
     applyRotation6x4Schedule,
+    extendRotation6x4ByOneYear,
+    migrateLegacyFutureShiftsToStandard,
+    extendShiftOnDate,
+    swapShiftOnDate,
+    addExtraOrDoubleShift,
+    revertShiftAdjustment,
     clearFutureShifts,
   } = useCalendarSchedule(todayKey, activeUserId);
+
+  const effectiveOvertimeHourlyRate = useMemo(() => {
+    const settings = localStore.getPayrollSettings(activeUserId);
+    return resolveEffectivePayrollConfig(settings).effectiveOvertimeHourlyRate;
+  }, [activeUserId, allWorkBlocks]);
 
   const { updateReminder, deleteReminder } = useRemindersManager(activeUserId);
   const { updateEvaluation, deleteEvaluation } =
@@ -182,6 +199,9 @@ export default function CalendarScheduleScreen() {
   }, []);
   const [isTrayOpen, setIsTrayOpen] = useState(false);
   const [isShiftPainterOpen, setIsShiftPainterOpen] = useState(false);
+  const [shiftAdjustmentDateKey, setShiftAdjustmentDateKey] = useState<string | null>(
+    null
+  );
 
   const [eventModalVisible, setEventModalVisible] = useState(false);
   const [editingBlock, setEditingBlock] = useState<WorkBlockRecord | null>(null);
@@ -697,32 +717,60 @@ export default function CalendarScheduleScreen() {
                     </Text>
                   </View>
 
-                  <Pressable
-                    onPress={() => handleChangeViewMode('day')}
-                    style={[
-                      styles.dayPreviewActionBtn,
-                      {
-                        backgroundColor: CALENDAR_COLORS.coralSoft,
-                        borderColor: CALENDAR_COLORS.coralBorder,
-                      },
-                    ]}
-                  >
-                    <Text
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    <Pressable
+                      onPress={() => setShiftAdjustmentDateKey(selectedDateKey)}
                       style={[
-                        styles.dayPreviewActionText,
-                        { color: CALENDAR_COLORS.coral },
+                        styles.dayPreviewActionBtn,
+                        {
+                          backgroundColor: theme.pillBg,
+                          borderColor: theme.glassBorder,
+                        },
                       ]}
-                      numberOfLines={1}
-                      ellipsizeMode="tail"
                     >
-                      Ver Agenda
-                    </Text>
-                    <ArrowRight
-                      size={13}
-                      color={CALENDAR_COLORS.coral}
-                      strokeWidth={2.3}
-                    />
-                  </Pressable>
+                      <Zap
+                        size={12}
+                        color={CALENDAR_COLORS.coral}
+                        strokeWidth={2.2}
+                      />
+                      <Text
+                        style={[
+                          styles.dayPreviewActionText,
+                          { color: theme.textPrimary },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        + Extra
+                      </Text>
+                    </Pressable>
+
+                    <Pressable
+                      onPress={() => handleChangeViewMode('day')}
+                      style={[
+                        styles.dayPreviewActionBtn,
+                        {
+                          backgroundColor: CALENDAR_COLORS.coralSoft,
+                          borderColor: CALENDAR_COLORS.coralBorder,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.dayPreviewActionText,
+                          { color: CALENDAR_COLORS.coral },
+                        ]}
+                        numberOfLines={1}
+                        ellipsizeMode="tail"
+                      >
+                        Ver Agenda
+                      </Text>
+                      <ArrowRight
+                        size={13}
+                        color={CALENDAR_COLORS.coral}
+                        strokeWidth={2.3}
+                      />
+                    </Pressable>
+                  </View>
                 </View>
 
                 {selectedHoliday ? (
@@ -1046,6 +1094,9 @@ export default function CalendarScheduleScreen() {
                             numberOfLines={1}
                           >
                             {blk.title}
+                            {blk.extraMinutes > 0
+                              ? ` · ${formatExtraMinutesLabel(blk.extraMinutes)}`
+                              : ''}
                           </Text>
                           <View
                             style={[
@@ -1164,6 +1215,49 @@ export default function CalendarScheduleScreen() {
           removeWorkBlock(blockId);
           showToast('Bloque eliminado');
         }}
+        onOpenShiftAdjustment={(dk) => setShiftAdjustmentDateKey(dk)}
+      />
+
+      {/* Modal de Turnos Extras y Modificaciones de Jornada */}
+      <ShiftAdjustmentModal
+        visible={Boolean(shiftAdjustmentDateKey)}
+        initialDateKey={shiftAdjustmentDateKey ?? selectedDateKey}
+        todayKey={todayKey}
+        allWorkBlocks={allWorkBlocks}
+        overtimeHourlyRate={effectiveOvertimeHourlyRate}
+        onExtendShift={(input) => {
+          const ok = extendShiftOnDate(input);
+          if (ok) {
+            showToast(
+              `Jornada extendida (${formatExtraMinutesLabel(input.extraMinutes)})`
+            );
+          }
+          return ok;
+        }}
+        onSwapShift={(input) => {
+          const ok = swapShiftOnDate(input);
+          if (ok) {
+            showToast(
+              input.extraMinutes && input.extraMinutes > 0
+                ? `Turno cambiado + ${formatExtraMinutesLabel(input.extraMinutes)}`
+                : `Turno cambiado a ${input.newTitle}`
+            );
+          }
+          return ok;
+        }}
+        onAddExtraOrDoubleShift={(input) => {
+          const created = addExtraOrDoubleShift(input);
+          showToast(
+            `${input.kind === 'double_shift' ? 'Doble turno' : 'Turno extra'} guardado (${formatExtraMinutesLabel(created.extraMinutes)})`
+          );
+          return created;
+        }}
+        onRevertShift={(blockId) => {
+          const ok = revertShiftAdjustment(blockId);
+          if (ok) showToast('Ajuste de turno revertido');
+          return ok;
+        }}
+        onClose={() => setShiftAdjustmentDateKey(null)}
       />
 
       {/* Pintor de Turnos de Trabajo (1-Tap Shift Painter & Bloque 6x4) */}
@@ -1173,6 +1267,10 @@ export default function CalendarScheduleScreen() {
         todayKey={todayKey}
         templates={shiftTemplates}
         upcomingRestPeriods={upcomingRestPeriods}
+        allWorkBlocks={allWorkBlocks}
+        lastRotation6x4State={lastRotation6x4State}
+        legacyFutureShiftsCount={legacyFutureShiftsCount}
+        overtimeHourlyRate={effectiveOvertimeHourlyRate}
         getShiftBlockForDate={getShiftBlockForDate}
         onSeedDefaults={seedDefaultShiftTemplatesIfEmpty}
         onCreateTemplate={createShiftTemplate}
@@ -1182,10 +1280,40 @@ export default function CalendarScheduleScreen() {
         onPaintWeekdays={paintShiftOnWeekdays}
         onApplyRotation6x4={(config) => {
           const res = applyRotation6x4Schedule(config);
+          const extraMsg =
+            res.preservedExtrasCount > 0
+              ? ` · ${res.preservedExtrasCount} extras conservados`
+              : '';
           showToast(
-            `Bloque 6×4 agregado · ${res.createdShifts} turnos · ${res.createdRestDays} días libres`
+            `Bloque 6×4 agregado · ${res.createdShifts} turnos · ${res.createdRestDays} libres${extraMsg}`
           );
           return res;
+        }}
+        onExtendRotation6x4ByOneYear={(config) => {
+          const res = extendRotation6x4ByOneYear(config);
+          if (res.ok) {
+            showToast(
+              `Alargado +1 año (${res.startDateKey} → ${res.endDateKey}) · ${res.createdShifts} turnos`
+            );
+          } else {
+            showToast('No se encontró un bloque 6×4 previo para alargar');
+          }
+          return res;
+        }}
+        onMigrateLegacyFutureShifts={() => {
+          const count = migrateLegacyFutureShiftsToStandard();
+          showToast(
+            count > 0
+              ? `${count} turnos futuros actualizados a 08–16 / 16–00 / 00–08`
+              : 'Todos los turnos futuros ya están actualizados'
+          );
+          return count;
+        }}
+        onOpenShiftAdjustment={(dk) => setShiftAdjustmentDateKey(dk)}
+        onRevertShiftAdjustment={(blockId) => {
+          const ok = revertShiftAdjustment(blockId);
+          if (ok) showToast('Ajuste de turno revertido');
+          return ok;
         }}
         onClearFutureShifts={(startKey, horizon) => {
           const cleared = clearFutureShifts(startKey, horizon);

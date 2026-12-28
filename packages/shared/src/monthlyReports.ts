@@ -2,6 +2,7 @@ import type {
   HabitLogRecord,
   HabitRecord,
   MonthlyReportRecord,
+  PayrollSettingsRecord,
   TaskRecord,
   UniversityCourseRecord,
   UniversityEvaluationRecord,
@@ -21,6 +22,23 @@ import {
   isIsoDateKey,
   resolveEffectiveEndDateKey,
 } from './shiftInitials';
+import {
+  computeShiftDurationMinutes,
+  formatClpAmount,
+  formatExtraMinutesLabel,
+} from './shiftTime';
+import {
+  DEFAULT_ORDINARY_HOURLY_RATE_CLP,
+  DEFAULT_OVERTIME_MULTIPLIER_PERCENT,
+  DEFAULT_PAYROLL_CUTOFF_DAY,
+  addDaysToIsoDateKey,
+  computeOvertimePayClp,
+  resolveActivePayrollPeriodForDate,
+  resolveEffectivePayrollConfig,
+  resolvePayrollPeriodForMonth,
+  shiftMonthKey,
+  type ResolvedPayrollPeriod,
+} from './payrollPeriod';
 
 export const DEFAULT_MONTHLY_REPORT_TIMEZONE = 'America/Santiago';
 
@@ -60,6 +78,48 @@ export interface WorkedHolidayEntry {
   shortName: string;
   irrenunciable: boolean;
   shiftTitle: string;
+  extraMinutes?: number;
+  hasExtraShift?: boolean;
+}
+
+export type MonthlyReportOvertimeEntryKind =
+  | 'extra_shift'
+  | 'extended'
+  | 'double_shift';
+
+export interface MonthlyReportOvertimeEntry {
+  blockId: string;
+  dateKey: string;
+  kind: MonthlyReportOvertimeEntryKind;
+  title: string;
+  plannedRange: string | null;
+  actualRange: string;
+  extraMinutes: number;
+  estimatedPayClp: number;
+  isHoliday: boolean;
+  holidayName: string | null;
+  notes: string | null;
+}
+
+export interface MonthlyReportOvertimeSummary {
+  totalExtraMinutes: number;
+  extraDaysCount: number;
+  extraShiftDaysCount: number;
+  extendedShiftDaysCount: number;
+  doubleShiftDaysCount: number;
+  swappedShiftsCount: number;
+  ordinaryHourlyRate: number;
+  overtimeHourlyRate: number;
+  overtimeMultiplierPercent: number;
+  estimatedExtraPayClp: number;
+}
+
+export interface MonthlyReportPayrollPeriodDetails {
+  startDateKey: string;
+  endDateKey: string;
+  cutoffDay: number;
+  isCustomStart: boolean;
+  isCustomEnd: boolean;
 }
 
 export interface MonthlyReportEventHighlight {
@@ -90,6 +150,9 @@ export interface MonthlyReportDetails {
   totalHolidaysInMonth: number;
   workShiftsCount: number;
   restDaysCount: number;
+  payrollPeriod?: MonthlyReportPayrollPeriodDetails;
+  overtimeSummary: MonthlyReportOvertimeSummary;
+  overtimeEntries: MonthlyReportOvertimeEntry[];
   eventHighlights: MonthlyReportEventHighlight[];
   habitsPerfectDays: number;
   habitsEvaluatedDays: number;
@@ -103,8 +166,9 @@ export interface MonthlyReportDetails {
 export interface MonthlyReportInputData {
   userId: string;
   monthKey: string; // YYYY-MM
-  asOfDateKey?: string; // YYYY-MM-DD (default: cutoffDateKey)
+  asOfDateKey?: string; // YYYY-MM-DD (default: periodEndDateKey)
   timeZone?: string;
+  payrollSettings?: Partial<PayrollSettingsRecord> | null;
   workBlocks: WorkBlockRecord[];
   habits: HabitRecord[];
   habitLogs: HabitLogRecord[];
@@ -118,7 +182,12 @@ export interface ComputedMonthlyReport {
   userId: string;
   monthKey: string;
   cutoffDateKey: string;
+  periodStartDateKey: string;
+  periodEndDateKey: string;
   workedHolidaysCount: number;
+  extraShiftsDaysCount: number;
+  extraMinutesTotal: number;
+  estimatedOvertimePayClp: number;
   eventsCount: number;
   habitsCompletionPercent: number;
   habitsCompletedCount: number;
@@ -137,13 +206,14 @@ export interface MonthlyReportDueCheck {
   monthKey: string;
   cutoffDateKey: string;
   cutoffDay: number;
+  period: ResolvedPayrollPeriod;
 }
 
 export interface NextMonthlyReportInfo {
   monthKey: string;
   cutoffDateKey: string;
   cutoffDay: number;
-  shortDateLabel: string; // ej. '30 dic' o '28 feb'
+  shortDateLabel: string; // ej. '28 dic' o '28 feb'
   monthLongLabel: string; // ej. 'Diciembre 2026'
 }
 
@@ -162,12 +232,19 @@ export function buildMonthlyReportId(userId: string, monthKey: string): string {
 }
 
 /**
- * Día de corte mensual según regla de negocio:
- * - Febrero -> día 28
- * - Todos los demás meses -> día 30
+ * Día de corte mensual por defecto (configurable por usuario en `payroll_settings`).
+ * Por defecto día 28 de cada mes (o último día del mes si el corte configurado excede los días del mes).
  */
-export function getMonthlyReportCutoffDay(month1Based: number): number {
-  return month1Based === 2 ? 28 : 30;
+export function getMonthlyReportCutoffDay(
+  month1Based: number,
+  defaultCutoffDay = DEFAULT_PAYROLL_CUTOFF_DAY,
+  year?: number
+): number {
+  const safeCutoff = Math.max(1, Math.min(31, Math.trunc(defaultCutoffDay)));
+  if (year && Number.isFinite(year)) {
+    return Math.min(safeCutoff, getDaysInCalendarMonth(year, month1Based));
+  }
+  return month1Based === 2 ? Math.min(safeCutoff, 28) : safeCutoff;
 }
 
 export function getDaysInCalendarMonth(year: number, month1Based: number): number {
@@ -176,9 +253,10 @@ export function getDaysInCalendarMonth(year: number, month1Based: number): numbe
 
 export function getMonthlyReportCutoffDateKey(
   year: number,
-  month1Based: number
+  month1Based: number,
+  defaultCutoffDay = DEFAULT_PAYROLL_CUTOFF_DAY
 ): string {
-  const cutoffDay = getMonthlyReportCutoffDay(month1Based);
+  const cutoffDay = getMonthlyReportCutoffDay(month1Based, defaultCutoffDay, year);
   return `${year}-${pad2(month1Based)}-${pad2(cutoffDay)}`;
 }
 
@@ -226,72 +304,54 @@ export function formatShortDateKeyEs(dateKey: string): string {
 }
 
 /**
- * Determina si una fecha local (`YYYY-MM-DD`) ya alcanzó o superó el día de corte
- * del mes en curso (30 de cada mes, 28 en febrero).
+ * Determina si una fecha local (`YYYY-MM-DD`) ya alcanzó o superó el día de cierre
+ * configurado para el mes calendario en curso (por defecto día 28).
  */
 export function isMonthlyReportDueForDate(
-  localDateKey: string
+  localDateKey: string,
+  payrollSettings?: Partial<PayrollSettingsRecord> | null
 ): MonthlyReportDueCheck {
-  if (!isIsoDateKey(localDateKey)) {
-    const now = new Date();
-    const y = now.getFullYear();
-    const m = now.getMonth() + 1;
-    const cutoffDay = getMonthlyReportCutoffDay(m);
-    const monthKey = `${y}-${pad2(m)}`;
-    return {
-      due: now.getDate() >= cutoffDay,
-      monthKey,
-      cutoffDateKey: `${monthKey}-${pad2(cutoffDay)}`,
-      cutoffDay,
-    };
-  }
+  const config = resolveEffectivePayrollConfig(payrollSettings);
+  const safeKey = isIsoDateKey(localDateKey)
+    ? localDateKey
+    : (() => {
+        const now = new Date();
+        return `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
+      })();
 
-  const [yStr, mStr, dStr] = localDateKey.split('-');
-  const year = Number(yStr);
-  const month1Based = Number(mStr);
-  const day = Number(dStr);
-  const cutoffDay = getMonthlyReportCutoffDay(month1Based);
-  const monthKey = `${year}-${pad2(month1Based)}`;
-  const cutoffDateKey = `${monthKey}-${pad2(cutoffDay)}`;
+  const monthKey = safeKey.slice(0, 7);
+  const period = resolvePayrollPeriodForMonth(monthKey, config);
 
   return {
-    due: day >= cutoffDay,
-    monthKey,
-    cutoffDateKey,
-    cutoffDay,
+    due: safeKey >= period.endDateKey,
+    monthKey: period.monthKey,
+    cutoffDateKey: period.endDateKey,
+    cutoffDay: period.cutoffDay,
+    period,
   };
 }
 
 /**
- * Devuelve la información de la próxima fecha de generación de reporte mensual
- * a partir de `localDateKey` (`YYYY-MM-DD`).
+ * Devuelve la información de la próxima fecha de cierre de reporte mensual
+ * a partir de `localDateKey` (`YYYY-MM-DD`) y la configuración de nómina.
  */
 export function getNextMonthlyReportInfo(
-  localDateKey: string
+  localDateKey: string,
+  payrollSettings?: Partial<PayrollSettingsRecord> | null
 ): NextMonthlyReportInfo {
-  const check = isMonthlyReportDueForDate(localDateKey);
-  const parsed = parseMonthKey(check.monthKey);
-  let targetYear = parsed?.year ?? new Date().getFullYear();
-  let targetMonth = parsed?.month1Based ?? new Date().getMonth() + 1;
+  const config = resolveEffectivePayrollConfig(payrollSettings);
+  const activePeriod = resolveActivePayrollPeriodForDate(localDateKey, config);
+  const targetPeriod =
+    isIsoDateKey(localDateKey) && localDateKey >= activePeriod.endDateKey
+      ? resolvePayrollPeriodForMonth(shiftMonthKey(activePeriod.monthKey, 1), config)
+      : activePeriod;
 
-  if (check.due) {
-    if (targetMonth === 12) {
-      targetYear += 1;
-      targetMonth = 1;
-    } else {
-      targetMonth += 1;
-    }
-  }
-
-  const cutoffDay = getMonthlyReportCutoffDay(targetMonth);
-  const monthKey = `${targetYear}-${pad2(targetMonth)}`;
-  const cutoffDateKey = `${monthKey}-${pad2(cutoffDay)}`;
   return {
-    monthKey,
-    cutoffDateKey,
-    cutoffDay,
-    shortDateLabel: formatShortDateKeyEs(cutoffDateKey),
-    monthLongLabel: formatMonthKeyLongEs(monthKey),
+    monthKey: targetPeriod.monthKey,
+    cutoffDateKey: targetPeriod.endDateKey,
+    cutoffDay: targetPeriod.cutoffDay,
+    shortDateLabel: formatShortDateKeyEs(targetPeriod.endDateKey),
+    monthLongLabel: formatMonthKeyLongEs(targetPeriod.monthKey),
   };
 }
 
@@ -378,12 +438,29 @@ function doesWorkBlockApplyToDate(
   return false;
 }
 
+function listInclusiveDateKeys(startDateKey: string, endDateKey: string): string[] {
+  if (!isIsoDateKey(startDateKey) || !isIsoDateKey(endDateKey) || startDateKey > endDateKey) {
+    return [];
+  }
+  const result: string[] = [];
+  let cursor = startDateKey;
+  for (let guard = 0; guard < 90 && cursor <= endDateKey; guard += 1) {
+    result.push(cursor);
+    cursor = addDaysToIsoDateKey(cursor, 1);
+  }
+  return result;
+}
+
 /**
  * Construye el texto narrativo natural del reporte mensual en español,
- * reflejando feriados trabajados, eventos, hábitos, evaluaciones y recordatorios.
+ * reflejando horas extras, pago estimado, feriados trabajados, eventos, hábitos,
+ * evaluaciones y recordatorios.
  */
 export function buildMonthlyReportSummaryText(metrics: {
   workedHolidaysCount: number;
+  extraMinutesTotal?: number;
+  extraShiftsDaysCount?: number;
+  estimatedOvertimePayClp?: number;
   eventsCount: number;
   habitsCompletionPercent: number;
   habitsScheduledCount: number;
@@ -394,14 +471,33 @@ export function buildMonthlyReportSummaryText(metrics: {
 }): string {
   const parts: string[] = [];
 
+  const extraMins = Math.max(0, Math.trunc(metrics.extraMinutesTotal ?? 0));
+  const extraDays = Math.max(0, Math.trunc(metrics.extraShiftsDaysCount ?? 0));
+  const estPay = Math.max(0, Math.trunc(metrics.estimatedOvertimePayClp ?? 0));
+
+  // 0. Horas extras del período laboral
+  if (extraMins > 0) {
+    const hrsLabel = formatExtraMinutesLabel(extraMins, false);
+    const daysLabel =
+      extraDays === 1 ? '1 día' : `${extraDays} días`;
+    const paySuffix = estPay > 0 ? ` (${formatClpAmount(estPay)} est.)` : '';
+    parts.push(`En este período acumulaste ${hrsLabel} extras en ${daysLabel}${paySuffix}`);
+  }
+
   // 1. Feriados trabajados
   if (metrics.workedHolidaysCount === 1) {
-    parts.push('Este mes trabajaste 1 feriado (recuérdalo)');
+    parts.push(
+      extraMins > 0
+        ? 'trabajaste 1 feriado (recuérdalo)'
+        : 'Este mes trabajaste 1 feriado (recuérdalo)'
+    );
   } else if (metrics.workedHolidaysCount > 1) {
     parts.push(
-      `Este mes trabajaste ${metrics.workedHolidaysCount} feriados (recuérdalo)`
+      extraMins > 0
+        ? `trabajaste ${metrics.workedHolidaysCount} feriados (recuérdalo)`
+        : `Este mes trabajaste ${metrics.workedHolidaysCount} feriados (recuérdalo)`
     );
-  } else {
+  } else if (extraMins === 0) {
     parts.push('Este mes no trabajaste feriados');
   }
 
@@ -469,6 +565,11 @@ export function buildMonthlyReportSummaryText(metrics: {
 /**
  * Calcula de forma determinística el snapshot completo de un Reporte Mensual
  * (compartido entre el Cron de Cloudflare Workers y la app móvil/web).
+ *
+ * - Métricas laborales (horas extras, turnos, descansos, feriados trabajados y CLP)
+ *   se evalúan en el período de nómina configurable (`periodStartDateKey .. periodEndDateKey`),
+ *   con arrastre automático de los días posteriores al cierre anterior.
+ * - Eventos, hábitos, evaluaciones y recordatorios se evalúan sobre el mes calendario.
  */
 export function computeMonthlyReportSnapshot(
   input: MonthlyReportInputData
@@ -481,8 +582,11 @@ export function computeMonthlyReportSnapshot(
   const daysInMonth = getDaysInCalendarMonth(year, month1Based);
   const monthStartKey = `${monthKey}-01`;
   const monthEndKey = `${monthKey}-${pad2(daysInMonth)}`;
-  const cutoffDateKey = getMonthlyReportCutoffDateKey(year, month1Based);
   const timeZone = input.timeZone?.trim() || DEFAULT_MONTHLY_REPORT_TIMEZONE;
+
+  const payrollConfig = resolveEffectivePayrollConfig(input.payrollSettings);
+  const payrollPeriod = resolvePayrollPeriodForMonth(monthKey, payrollConfig);
+  const cutoffDateKey = payrollPeriod.endDateKey;
 
   const rawAsOf =
     input.asOfDateKey && isIsoDateKey(input.asOfDateKey)
@@ -490,7 +594,7 @@ export function computeMonthlyReportSnapshot(
       : cutoffDateKey;
   const habitEndKey =
     rawAsOf < monthStartKey
-      ? cutoffDateKey
+      ? monthEndKey
       : rawAsOf > monthEndKey
         ? monthEndKey
         : rawAsOf;
@@ -506,8 +610,11 @@ export function computeMonthlyReportSnapshot(
     EVENT_BLOCK_TYPES.has(b.blockType)
   );
 
-  // 1. Feriados oficiales de Chile trabajados durante el mes
-  const holidaysMap = getChileHolidaysMapForRange(monthStartKey, monthEndKey);
+  // 1. Feriados oficiales de Chile trabajados dentro del período laboral
+  const holidaysMap = getChileHolidaysMapForRange(
+    payrollPeriod.startDateKey,
+    payrollPeriod.endDateKey
+  );
   const workedHolidays: WorkedHolidayEntry[] = [];
   const sortedHolidayEntries = Array.from(holidaysMap.entries()).sort((a, b) =>
     a[0].localeCompare(b[0])
@@ -526,21 +633,39 @@ export function computeMonthlyReportSnapshot(
             .filter((title) => title.length > 0)
         )
       );
+      let holidayExtraMins = 0;
+      let hasExtraShift = false;
+      for (const s of matchingShifts) {
+        const sKind = s.shiftKind ?? 'regular';
+        const sExtra = Math.max(0, Math.trunc(s.extraMinutes ?? 0));
+        if (sExtra > 0) {
+          holidayExtraMins += sExtra;
+          hasExtraShift = true;
+        } else if (sKind === 'extra_shift' || sKind === 'double_shift') {
+          holidayExtraMins += computeShiftDurationMinutes(s.startTime, s.endTime);
+          hasExtraShift = true;
+        }
+      }
       workedHolidays.push({
         dateKey: hDateKey,
         name: holiday.name,
         shortName: holiday.shortName,
         irrenunciable: holiday.irrenunciable,
         shiftTitle: shiftTitles.join(' · ') || 'Turno laboral',
+        extraMinutes: holidayExtraMins > 0 ? holidayExtraMins : undefined,
+        hasExtraShift: hasExtraShift || undefined,
       });
     }
   }
 
-  // Conteo de días trabajados y días libres del mes
+  // Conteo de días trabajados y días libres en el período laboral
+  const payrollDates = listInclusiveDateKeys(
+    payrollPeriod.startDateKey,
+    payrollPeriod.endDateKey
+  );
   let workShiftsCount = 0;
   let restDaysCount = 0;
-  for (let day = 1; day <= daysInMonth; day += 1) {
-    const dateKey = `${monthKey}-${pad2(day)}`;
+  for (const dateKey of payrollDates) {
     const dow = getDayOfWeekFromDateKey(dateKey);
     if (activeShifts.some((s) => doesWorkBlockApplyToDate(s, dateKey, dow))) {
       workShiftsCount += 1;
@@ -551,7 +676,105 @@ export function computeMonthlyReportSnapshot(
     }
   }
 
-  // 2. Eventos en calendario (personal, meeting, deep_work)
+  // 1b. Horas extras, extensiones, turnos extras, dobles turnos y permutas del período laboral
+  const periodShifts = activeShifts
+    .filter(
+      (b) =>
+        b.dateKey >= payrollPeriod.startDateKey &&
+        b.dateKey <= payrollPeriod.endDateKey
+    )
+    .sort((a, b) => {
+      if (a.dateKey !== b.dateKey) return a.dateKey.localeCompare(b.dateKey);
+      return a.startTime.localeCompare(b.startTime);
+    });
+
+  const overtimeEntries: MonthlyReportOvertimeEntry[] = [];
+  const extraDaysSet = new Set<string>();
+  const extraShiftDaysSet = new Set<string>();
+  const extendedShiftDaysSet = new Set<string>();
+  const doubleShiftDaysSet = new Set<string>();
+  let swappedShiftsCount = 0;
+
+  for (const blk of periodShifts) {
+    const shiftKind = blk.shiftKind ?? 'regular';
+    const storedExtra = Math.max(0, Math.trunc(blk.extraMinutes ?? 0));
+
+    if (shiftKind === 'swapped') {
+      swappedShiftsCount += 1;
+    }
+
+    const effectiveExtraMinutes =
+      storedExtra > 0
+        ? storedExtra
+        : shiftKind === 'extra_shift' || shiftKind === 'double_shift'
+          ? computeShiftDurationMinutes(blk.startTime, blk.endTime)
+          : 0;
+
+    if (effectiveExtraMinutes <= 0) {
+      continue;
+    }
+
+    const entryKind: MonthlyReportOvertimeEntryKind =
+      shiftKind === 'extra_shift'
+        ? 'extra_shift'
+        : shiftKind === 'double_shift'
+          ? 'double_shift'
+          : 'extended';
+
+    extraDaysSet.add(blk.dateKey);
+    if (entryKind === 'extra_shift') extraShiftDaysSet.add(blk.dateKey);
+    else if (entryKind === 'double_shift') doubleShiftDaysSet.add(blk.dateKey);
+    else extendedShiftDaysSet.add(blk.dateKey);
+
+    const holiday = holidaysMap.get(blk.dateKey) ?? null;
+    const plannedRange =
+      blk.plannedStartTime && blk.plannedEndTime
+        ? `${blk.plannedStartTime}–${blk.plannedEndTime}`
+        : null;
+    const actualRange = `${blk.startTime}–${blk.endTime}`;
+
+    overtimeEntries.push({
+      blockId: blk.id,
+      dateKey: blk.dateKey,
+      kind: entryKind,
+      title: blk.title.trim() || 'Turno extra',
+      plannedRange,
+      actualRange,
+      extraMinutes: effectiveExtraMinutes,
+      estimatedPayClp: computeOvertimePayClp(
+        effectiveExtraMinutes,
+        payrollConfig.effectiveOvertimeHourlyRate
+      ),
+      isHoliday: Boolean(holiday),
+      holidayName: holiday?.shortName ?? null,
+      notes: blk.overtimeNotes?.trim() || null,
+    });
+  }
+
+  const extraMinutesTotal = overtimeEntries.reduce(
+    (sum, entry) => sum + entry.extraMinutes,
+    0
+  );
+  const extraShiftsDaysCount = extraDaysSet.size;
+  const estimatedOvertimePayClp = computeOvertimePayClp(
+    extraMinutesTotal,
+    payrollConfig.effectiveOvertimeHourlyRate
+  );
+
+  const overtimeSummary: MonthlyReportOvertimeSummary = {
+    totalExtraMinutes: extraMinutesTotal,
+    extraDaysCount: extraShiftsDaysCount,
+    extraShiftDaysCount: extraShiftDaysSet.size,
+    extendedShiftDaysCount: extendedShiftDaysSet.size,
+    doubleShiftDaysCount: doubleShiftDaysSet.size,
+    swappedShiftsCount,
+    ordinaryHourlyRate: payrollConfig.ordinaryHourlyRate,
+    overtimeHourlyRate: payrollConfig.effectiveOvertimeHourlyRate,
+    overtimeMultiplierPercent: payrollConfig.overtimeMultiplierPercent,
+    estimatedExtraPayClp: estimatedOvertimePayClp,
+  };
+
+  // 2. Eventos en calendario (personal, meeting, deep_work) en el mes calendario
   let eventsCount = 0;
   const eventHighlightsAll: MonthlyReportEventHighlight[] = [];
   for (const block of activeEventBlocks) {
@@ -756,6 +979,9 @@ export function computeMonthlyReportSnapshot(
 
   const summaryText = buildMonthlyReportSummaryText({
     workedHolidaysCount: workedHolidays.length,
+    extraMinutesTotal,
+    extraShiftsDaysCount,
+    estimatedOvertimePayClp,
     eventsCount,
     habitsCompletionPercent,
     habitsScheduledCount,
@@ -770,6 +996,15 @@ export function computeMonthlyReportSnapshot(
     totalHolidaysInMonth: holidaysMap.size,
     workShiftsCount,
     restDaysCount,
+    payrollPeriod: {
+      startDateKey: payrollPeriod.startDateKey,
+      endDateKey: payrollPeriod.endDateKey,
+      cutoffDay: payrollPeriod.cutoffDay,
+      isCustomStart: payrollPeriod.isCustomStart,
+      isCustomEnd: payrollPeriod.isCustomEnd,
+    },
+    overtimeSummary,
+    overtimeEntries,
     eventHighlights,
     habitsPerfectDays,
     habitsEvaluatedDays,
@@ -785,7 +1020,12 @@ export function computeMonthlyReportSnapshot(
     userId: input.userId,
     monthKey,
     cutoffDateKey,
+    periodStartDateKey: payrollPeriod.startDateKey,
+    periodEndDateKey: payrollPeriod.endDateKey,
     workedHolidaysCount: workedHolidays.length,
+    extraShiftsDaysCount,
+    extraMinutesTotal,
+    estimatedOvertimePayClp,
     eventsCount,
     habitsCompletionPercent,
     habitsCompletedCount,
@@ -800,6 +1040,24 @@ export function computeMonthlyReportSnapshot(
   };
 }
 
+function createEmptyOvertimeSummary(): MonthlyReportOvertimeSummary {
+  return {
+    totalExtraMinutes: 0,
+    extraDaysCount: 0,
+    extraShiftDaysCount: 0,
+    extendedShiftDaysCount: 0,
+    doubleShiftDaysCount: 0,
+    swappedShiftsCount: 0,
+    ordinaryHourlyRate: DEFAULT_ORDINARY_HOURLY_RATE_CLP,
+    overtimeHourlyRate: Math.round(
+      (DEFAULT_ORDINARY_HOURLY_RATE_CLP * DEFAULT_OVERTIME_MULTIPLIER_PERCENT) /
+        100
+    ),
+    overtimeMultiplierPercent: DEFAULT_OVERTIME_MULTIPLIER_PERCENT,
+    estimatedExtraPayClp: 0,
+  };
+}
+
 export function parseMonthlyReportDetails(
   detailsJson?: string | null
 ): MonthlyReportDetails {
@@ -808,6 +1066,8 @@ export function parseMonthlyReportDetails(
     totalHolidaysInMonth: 0,
     workShiftsCount: 0,
     restDaysCount: 0,
+    overtimeSummary: createEmptyOvertimeSummary(),
+    overtimeEntries: [],
     eventHighlights: [],
     habitsPerfectDays: 0,
     habitsEvaluatedDays: 0,
@@ -822,6 +1082,46 @@ export function parseMonthlyReportDetails(
   try {
     const parsed = JSON.parse(detailsJson) as Partial<MonthlyReportDetails>;
     if (!parsed || typeof parsed !== 'object') return fallback;
+    const rawOt = parsed.overtimeSummary;
+    const emptyOt = createEmptyOvertimeSummary();
+    const overtimeSummary: MonthlyReportOvertimeSummary =
+      rawOt && typeof rawOt === 'object'
+        ? {
+            totalExtraMinutes: Number.isFinite(rawOt.totalExtraMinutes)
+              ? Number(rawOt.totalExtraMinutes)
+              : 0,
+            extraDaysCount: Number.isFinite(rawOt.extraDaysCount)
+              ? Number(rawOt.extraDaysCount)
+              : 0,
+            extraShiftDaysCount: Number.isFinite(rawOt.extraShiftDaysCount)
+              ? Number(rawOt.extraShiftDaysCount)
+              : 0,
+            extendedShiftDaysCount: Number.isFinite(rawOt.extendedShiftDaysCount)
+              ? Number(rawOt.extendedShiftDaysCount)
+              : 0,
+            doubleShiftDaysCount: Number.isFinite(rawOt.doubleShiftDaysCount)
+              ? Number(rawOt.doubleShiftDaysCount)
+              : 0,
+            swappedShiftsCount: Number.isFinite(rawOt.swappedShiftsCount)
+              ? Number(rawOt.swappedShiftsCount)
+              : 0,
+            ordinaryHourlyRate: Number.isFinite(rawOt.ordinaryHourlyRate)
+              ? Number(rawOt.ordinaryHourlyRate)
+              : emptyOt.ordinaryHourlyRate,
+            overtimeHourlyRate: Number.isFinite(rawOt.overtimeHourlyRate)
+              ? Number(rawOt.overtimeHourlyRate)
+              : emptyOt.overtimeHourlyRate,
+            overtimeMultiplierPercent: Number.isFinite(
+              rawOt.overtimeMultiplierPercent
+            )
+              ? Number(rawOt.overtimeMultiplierPercent)
+              : emptyOt.overtimeMultiplierPercent,
+            estimatedExtraPayClp: Number.isFinite(rawOt.estimatedExtraPayClp)
+              ? Number(rawOt.estimatedExtraPayClp)
+              : 0,
+          }
+        : emptyOt;
+
     return {
       workedHolidays: Array.isArray(parsed.workedHolidays)
         ? parsed.workedHolidays
@@ -835,6 +1135,25 @@ export function parseMonthlyReportDetails(
       restDaysCount: Number.isFinite(parsed.restDaysCount)
         ? Number(parsed.restDaysCount)
         : 0,
+      payrollPeriod:
+        parsed.payrollPeriod &&
+        typeof parsed.payrollPeriod === 'object' &&
+        typeof parsed.payrollPeriod.startDateKey === 'string' &&
+        typeof parsed.payrollPeriod.endDateKey === 'string'
+          ? {
+              startDateKey: parsed.payrollPeriod.startDateKey,
+              endDateKey: parsed.payrollPeriod.endDateKey,
+              cutoffDay: Number.isFinite(parsed.payrollPeriod.cutoffDay)
+                ? Number(parsed.payrollPeriod.cutoffDay)
+                : DEFAULT_PAYROLL_CUTOFF_DAY,
+              isCustomStart: Boolean(parsed.payrollPeriod.isCustomStart),
+              isCustomEnd: Boolean(parsed.payrollPeriod.isCustomEnd),
+            }
+          : undefined,
+      overtimeSummary,
+      overtimeEntries: Array.isArray(parsed.overtimeEntries)
+        ? parsed.overtimeEntries
+        : [],
       eventHighlights: Array.isArray(parsed.eventHighlights)
         ? parsed.eventHighlights
         : [],
@@ -871,7 +1190,13 @@ export function parseMonthlyReportDetails(
 export function hasMonthlyReportMetricsChanged(
   existing: Pick<
     MonthlyReportRecord,
+    | 'cutoffDateKey'
+    | 'periodStartDateKey'
+    | 'periodEndDateKey'
     | 'workedHolidaysCount'
+    | 'extraShiftsDaysCount'
+    | 'extraMinutesTotal'
+    | 'estimatedOvertimePayClp'
     | 'eventsCount'
     | 'habitsCompletionPercent'
     | 'habitsCompletedCount'
@@ -886,7 +1211,13 @@ export function hasMonthlyReportMetricsChanged(
   computed: ComputedMonthlyReport
 ): boolean {
   return (
+    existing.cutoffDateKey !== computed.cutoffDateKey ||
+    (existing.periodStartDateKey ?? null) !== computed.periodStartDateKey ||
+    (existing.periodEndDateKey ?? null) !== computed.periodEndDateKey ||
     existing.workedHolidaysCount !== computed.workedHolidaysCount ||
+    (existing.extraShiftsDaysCount ?? 0) !== computed.extraShiftsDaysCount ||
+    (existing.extraMinutesTotal ?? 0) !== computed.extraMinutesTotal ||
+    (existing.estimatedOvertimePayClp ?? 0) !== computed.estimatedOvertimePayClp ||
     existing.eventsCount !== computed.eventsCount ||
     existing.habitsCompletionPercent !== computed.habitsCompletionPercent ||
     existing.habitsCompletedCount !== computed.habitsCompletedCount ||

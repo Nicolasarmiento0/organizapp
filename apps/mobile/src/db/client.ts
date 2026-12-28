@@ -10,6 +10,8 @@ import type {
   UniversityCourseRecord,
   UniversityEvaluationRecord,
   MonthlyReportRecord,
+  PayrollSettingsRecord,
+  WorkBlockShiftKind,
   SyncChangeset,
   SyncBatchResponse,
 } from '@organiza/shared/schema';
@@ -52,6 +54,7 @@ interface CloudCacheState {
   universityCourses: Record<string, UniversityCourseRecord>;
   universityEvaluations: Record<string, UniversityEvaluationRecord>;
   monthlyReports: Record<string, MonthlyReportRecord>;
+  payrollSettings: Record<string, PayrollSettingsRecord>;
 }
 
 let memoryState: CloudCacheState = {
@@ -67,6 +70,7 @@ let memoryState: CloudCacheState = {
   universityCourses: {},
   universityEvaluations: {},
   monthlyReports: {},
+  payrollSettings: {},
 };
 
 function createEmptyCollections(): Pick<
@@ -81,6 +85,7 @@ function createEmptyCollections(): Pick<
   | 'universityCourses'
   | 'universityEvaluations'
   | 'monthlyReports'
+  | 'payrollSettings'
 > {
   return {
     tasks: {},
@@ -93,6 +98,7 @@ function createEmptyCollections(): Pick<
     universityCourses: {},
     universityEvaluations: {},
     monthlyReports: {},
+    payrollSettings: {},
   };
 }
 
@@ -145,7 +151,19 @@ function normalizeNotePageRecord(raw: NotePageRecord): NotePageRecord {
   };
 }
 
+const VALID_SHIFT_KINDS: ReadonlySet<WorkBlockShiftKind> = new Set([
+  'regular',
+  'extra_shift',
+  'double_shift',
+  'swapped',
+]);
+
 function normalizeWorkBlockRecord(raw: WorkBlockRecord): WorkBlockRecord {
+  const safeKind: WorkBlockShiftKind = VALID_SHIFT_KINDS.has(
+    raw.shiftKind as WorkBlockShiftKind
+  )
+    ? (raw.shiftKind as WorkBlockShiftKind)
+    : 'regular';
   return {
     ...raw,
     endDateKey: normalizeMultiDayEndDateKey(raw.dateKey, raw.endDateKey),
@@ -157,6 +175,12 @@ function normalizeWorkBlockRecord(raw: WorkBlockRecord): WorkBlockRecord {
     locationOrLink: raw.locationOrLink ?? null,
     isRecurring: Boolean(raw.isRecurring),
     recurrenceDays: raw.recurrenceDays ?? null,
+    shiftKind: safeKind,
+    extraMinutes: Math.max(0, Math.trunc(Number(raw.extraMinutes ?? 0) || 0)),
+    plannedStartTime: raw.plannedStartTime ?? null,
+    plannedEndTime: raw.plannedEndTime ?? null,
+    plannedTitle: raw.plannedTitle ?? null,
+    overtimeNotes: raw.overtimeNotes ?? null,
   };
 }
 
@@ -208,7 +232,15 @@ function normalizeMonthlyReportRecord(
 ): MonthlyReportRecord {
   return {
     ...raw,
+    periodStartDateKey: raw.periodStartDateKey ?? null,
+    periodEndDateKey: raw.periodEndDateKey ?? null,
     workedHolidaysCount: Number(raw.workedHolidaysCount ?? 0) || 0,
+    extraShiftsDaysCount: Math.max(0, Number(raw.extraShiftsDaysCount ?? 0) || 0),
+    extraMinutesTotal: Math.max(0, Number(raw.extraMinutesTotal ?? 0) || 0),
+    estimatedOvertimePayClp: Math.max(
+      0,
+      Number(raw.estimatedOvertimePayClp ?? 0) || 0
+    ),
     eventsCount: Number(raw.eventsCount ?? 0) || 0,
     habitsCompletionPercent: Math.max(
       0,
@@ -223,6 +255,43 @@ function normalizeMonthlyReportRecord(
     summaryText: raw.summaryText ?? '',
     detailsJson: raw.detailsJson ?? '{}',
     generatedAt: raw.generatedAt || raw.createdAt || Date.now(),
+  };
+}
+
+function normalizePayrollSettingsRecord(
+  raw: PayrollSettingsRecord
+): PayrollSettingsRecord {
+  const cutoff = Number(raw.defaultCutoffDay);
+  const weekly = Number(raw.weeklyHoursRegime);
+  const ordinary = Number(raw.ordinaryHourlyRate);
+  const mult = Number(raw.overtimeMultiplierPercent);
+  const custom =
+    raw.customOvertimeHourlyRate !== null &&
+    raw.customOvertimeHourlyRate !== undefined
+      ? Number(raw.customOvertimeHourlyRate)
+      : null;
+
+  return {
+    ...raw,
+    defaultCutoffDay:
+      Number.isFinite(cutoff) && cutoff >= 1 && cutoff <= 31
+        ? Math.trunc(cutoff)
+        : 28,
+    cutoffOverridesJson: raw.cutoffOverridesJson || '{}',
+    weeklyHoursRegime:
+      Number.isFinite(weekly) && weekly >= 1 && weekly <= 60
+        ? Math.trunc(weekly)
+        : 42,
+    ordinaryHourlyRate:
+      Number.isFinite(ordinary) && ordinary >= 0 ? Math.round(ordinary) : 3072,
+    overtimeMultiplierPercent:
+      Number.isFinite(mult) && mult >= 100 && mult <= 400
+        ? Math.round(mult)
+        : 150,
+    customOvertimeHourlyRate:
+      custom !== null && Number.isFinite(custom) && custom > 0
+        ? Math.round(custom)
+        : null,
   };
 }
 
@@ -375,6 +444,13 @@ export const localStore: LocalDatabaseEngine = {
       nextCollections.monthlyReports[remoteReport.id] =
         normalizeMonthlyReportRecord({
           ...remoteReport,
+          isDirty: false,
+        });
+    }
+    for (const remotePayroll of response.changes.payrollSettings ?? []) {
+      nextCollections.payrollSettings[remotePayroll.id] =
+        normalizePayrollSettingsRecord({
+          ...remotePayroll,
           isDirty: false,
         });
     }
@@ -714,6 +790,42 @@ export const localStore: LocalDatabaseEngine = {
     });
   },
 
+  getPayrollSettings(userId?: string): PayrollSettingsRecord | undefined {
+    const targetUserId = (userId || memoryState.activeUserId || '').trim();
+    if (targetUserId) {
+      const exact = memoryState.payrollSettings[targetUserId];
+      if (exact && !exact.deletedAt) {
+        return normalizePayrollSettingsRecord(exact);
+      }
+      const byUser = Object.values(memoryState.payrollSettings).find(
+        (row) => !row.deletedAt && row.userId === targetUserId
+      );
+      if (byUser) return normalizePayrollSettingsRecord(byUser);
+    }
+    const anyActive = Object.values(memoryState.payrollSettings).find(
+      (row) => !row.deletedAt
+    );
+    return anyActive ? normalizePayrollSettingsRecord(anyActive) : undefined;
+  },
+
+  upsertPayrollSettings(record: PayrollSettingsRecord): void {
+    memoryState.payrollSettings[record.id] = normalizePayrollSettingsRecord({
+      ...record,
+    });
+  },
+
+  updatePayrollSettings(
+    id: string,
+    patch: Partial<PayrollSettingsRecord>
+  ): void {
+    const existing = memoryState.payrollSettings[id];
+    if (!existing) return;
+    memoryState.payrollSettings[id] = normalizePayrollSettingsRecord({
+      ...existing,
+      ...patch,
+    });
+  },
+
   getDirtyChangeset(): SyncChangeset {
     return {
       tasks: Object.values(memoryState.tasks).filter((r) => r.isDirty),
@@ -732,6 +844,9 @@ export const localStore: LocalDatabaseEngine = {
       monthlyReports: Object.values(memoryState.monthlyReports).filter(
         (r) => r.isDirty
       ),
+      payrollSettings: Object.values(memoryState.payrollSettings).filter(
+        (r) => r.isDirty
+      ),
     };
   },
 
@@ -747,7 +862,8 @@ export const localStore: LocalDatabaseEngine = {
       dirty.notePages.length +
       (dirty.universityCourses?.length ?? 0) +
       (dirty.universityEvaluations?.length ?? 0) +
-      (dirty.monthlyReports?.length ?? 0)
+      (dirty.monthlyReports?.length ?? 0) +
+      (dirty.payrollSettings?.length ?? 0)
     );
   },
 
@@ -812,6 +928,7 @@ export const localStore: LocalDatabaseEngine = {
     markSentClean(sent.universityCourses, memoryState.universityCourses);
     markSentClean(sent.universityEvaluations, memoryState.universityEvaluations);
     markSentClean(sent.monthlyReports, memoryState.monthlyReports);
+    markSentClean(sent.payrollSettings, memoryState.payrollSettings);
 
     mergeRemote(response.changes.tasks, memoryState.tasks, normalizeTaskRecord);
     mergeRemote(response.changes.habits, memoryState.habits, normalizeHabitRecord);
@@ -850,6 +967,11 @@ export const localStore: LocalDatabaseEngine = {
       response.changes.monthlyReports,
       memoryState.monthlyReports,
       normalizeMonthlyReportRecord
+    );
+    mergeRemote(
+      response.changes.payrollSettings,
+      memoryState.payrollSettings,
+      normalizePayrollSettingsRecord
     );
 
     memoryState.lastSyncedAt = Math.max(

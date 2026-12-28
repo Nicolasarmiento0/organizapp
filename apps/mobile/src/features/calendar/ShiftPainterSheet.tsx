@@ -21,11 +21,26 @@ import {
   Briefcase,
   Calendar,
   ChevronRight,
+  Clock,
   Pencil,
   Plus,
+  RefreshCw,
+  RotateCcw,
   Trash2,
   X,
+  Zap,
 } from '../../components/icons';
+import {
+  STANDARD_SHIFTS_6X4,
+  formatClpAmount,
+  formatExtraMinutesLabel,
+  isShiftModifiedOrExtra,
+} from '@organiza/shared/shiftTime';
+import {
+  DEFAULT_ORDINARY_HOURLY_RATE_CLP,
+  DEFAULT_OVERTIME_MULTIPLIER_PERCENT,
+  computeOvertimePayClp,
+} from '@organiza/shared/payrollPeriod';
 import { LiquidGlassCard } from '../../components/glass/LiquidGlassCard';
 import { iconMetrics, radii, shadows, spacing, typography } from '../../theme/tokens';
 import { useTheme } from '../../theme/ThemeContext';
@@ -37,12 +52,14 @@ import {
   SHIFT_COLOR_SWATCHES,
   computeRestPeriodsFromRotationConfig,
   diffDaysInclusive,
+  formatShortDateEs,
   getWeekDaysFromAnchor,
   hexWithAlpha,
   normalizeHexColor,
   parseTimeInputSafe,
   shiftDateKeyLocal,
   triggerCalendarHaptic,
+  type LastRotation6x4State,
   type RestPeriodWindow,
   type Rotation6x4Config,
   type Rotation6x4SlotConfig,
@@ -59,6 +76,10 @@ export interface ShiftPainterSheetProps {
   todayKey: string;
   templates: ShiftTemplateRecord[];
   upcomingRestPeriods: RestPeriodWindow[];
+  allWorkBlocks?: WorkBlockRecord[];
+  lastRotation6x4State?: LastRotation6x4State | null;
+  legacyFutureShiftsCount?: number;
+  overtimeHourlyRate?: number;
   getShiftBlockForDate: (dateKey: string) => WorkBlockRecord | null;
   onSeedDefaults: () => void;
   onCreateTemplate: (input: CreateShiftTemplateInput) => ShiftTemplateRecord;
@@ -74,13 +95,25 @@ export interface ShiftPainterSheetProps {
     createdShifts: number;
     createdRestDays: number;
     clearedCount: number;
+    preservedExtrasCount?: number;
   };
+  onExtendRotation6x4ByOneYear?: (config?: Partial<Rotation6x4Config>) => {
+    ok: boolean;
+    startDateKey: string;
+    endDateKey: string;
+    createdShifts: number;
+    createdRestDays: number;
+    preservedExtrasCount: number;
+  };
+  onMigrateLegacyFutureShifts?: () => number;
+  onOpenShiftAdjustment?: (dateKey: string) => void;
+  onRevertShiftAdjustment?: (blockId: string) => boolean;
   onClearFutureShifts: (startDateKey: string, horizonDays?: number) => number;
   onJumpToDate: (dateKey: string) => void;
   onClose: () => void;
 }
 
-type SheetTab = 'rotation_6x4' | 'rest_days' | 'painter';
+type SheetTab = 'rotation_6x4' | 'extras' | 'rest_days' | 'painter';
 
 export const ShiftPainterSheet: React.FC<ShiftPainterSheetProps> = ({
   visible,
@@ -88,6 +121,13 @@ export const ShiftPainterSheet: React.FC<ShiftPainterSheetProps> = ({
   todayKey,
   templates,
   upcomingRestPeriods,
+  allWorkBlocks = [],
+  lastRotation6x4State = null,
+  legacyFutureShiftsCount = 0,
+  overtimeHourlyRate = Math.round(
+    (DEFAULT_ORDINARY_HOURLY_RATE_CLP * DEFAULT_OVERTIME_MULTIPLIER_PERCENT) /
+      100
+  ),
   getShiftBlockForDate,
   onSeedDefaults,
   onCreateTemplate,
@@ -96,6 +136,10 @@ export const ShiftPainterSheet: React.FC<ShiftPainterSheetProps> = ({
   onPaintDay,
   onPaintWeekdays,
   onApplyRotation6x4,
+  onExtendRotation6x4ByOneYear,
+  onMigrateLegacyFutureShifts,
+  onOpenShiftAdjustment,
+  onRevertShiftAdjustment,
   onClearFutureShifts,
   onJumpToDate,
   onClose,
@@ -307,25 +351,90 @@ export const ShiftPainterSheet: React.FC<ShiftPainterSheetProps> = ({
       startDateKey: cleanStartDate,
       morning: {
         ...rotationConfig.morning,
-        startTime: parseTimeInputSafe(rotationConfig.morning.startTime, '06:00'),
-        endTime: parseTimeInputSafe(rotationConfig.morning.endTime, '14:00'),
+        startTime: parseTimeInputSafe(
+          rotationConfig.morning.startTime,
+          STANDARD_SHIFTS_6X4.morning.startTime
+        ),
+        endTime: parseTimeInputSafe(
+          rotationConfig.morning.endTime,
+          STANDARD_SHIFTS_6X4.morning.endTime
+        ),
       },
       afternoon: {
         ...rotationConfig.afternoon,
         startTime: parseTimeInputSafe(
           rotationConfig.afternoon.startTime,
-          '14:00'
+          STANDARD_SHIFTS_6X4.afternoon.startTime
         ),
-        endTime: parseTimeInputSafe(rotationConfig.afternoon.endTime, '22:00'),
+        endTime: parseTimeInputSafe(
+          rotationConfig.afternoon.endTime,
+          STANDARD_SHIFTS_6X4.afternoon.endTime
+        ),
       },
       night: {
         ...rotationConfig.night,
-        startTime: parseTimeInputSafe(rotationConfig.night.startTime, '22:00'),
-        endTime: parseTimeInputSafe(rotationConfig.night.endTime, '06:00'),
+        startTime: parseTimeInputSafe(
+          rotationConfig.night.startTime,
+          STANDARD_SHIFTS_6X4.night.startTime
+        ),
+        endTime: parseTimeInputSafe(
+          rotationConfig.night.endTime,
+          STANDARD_SHIFTS_6X4.night.endTime
+        ),
       },
     });
     onClose();
   };
+
+  const handleQuickExtendOneYear = () => {
+    if (!onExtendRotation6x4ByOneYear) return;
+    onExtendRotation6x4ByOneYear({
+      morning: {
+        ...rotationConfig.morning,
+        startTime: parseTimeInputSafe(
+          rotationConfig.morning.startTime,
+          STANDARD_SHIFTS_6X4.morning.startTime
+        ),
+        endTime: parseTimeInputSafe(
+          rotationConfig.morning.endTime,
+          STANDARD_SHIFTS_6X4.morning.endTime
+        ),
+      },
+      afternoon: {
+        ...rotationConfig.afternoon,
+        startTime: parseTimeInputSafe(
+          rotationConfig.afternoon.startTime,
+          STANDARD_SHIFTS_6X4.afternoon.startTime
+        ),
+        endTime: parseTimeInputSafe(
+          rotationConfig.afternoon.endTime,
+          STANDARD_SHIFTS_6X4.afternoon.endTime
+        ),
+      },
+      night: {
+        ...rotationConfig.night,
+        startTime: parseTimeInputSafe(
+          rotationConfig.night.startTime,
+          STANDARD_SHIFTS_6X4.night.startTime
+        ),
+        endTime: parseTimeInputSafe(
+          rotationConfig.night.endTime,
+          STANDARD_SHIFTS_6X4.night.endTime
+        ),
+      },
+      rest: rotationConfig.rest,
+      alertMinutesBefore: rotationConfig.alertMinutesBefore,
+    });
+    onClose();
+  };
+
+  const modifiedAndExtraShifts = useMemo(
+    () =>
+      allWorkBlocks
+        .filter((b) => !b.deletedAt && isShiftModifiedOrExtra(b))
+        .sort((a, b) => b.dateKey.localeCompare(a.dateKey)),
+    [allWorkBlocks]
+  );
 
   const displayedRestWindows =
     upcomingRestPeriods.length > 0 ? upcomingRestPeriods : previewRestPeriods;
@@ -408,7 +517,7 @@ export const ShiftPainterSheet: React.FC<ShiftPainterSheetProps> = ({
             </Pressable>
           </View>
 
-          {/* Selector de 3 Pestañas */}
+          {/* Selector de 4 Pestañas */}
           <View
             style={[
               styles.tabsBar,
@@ -419,8 +528,15 @@ export const ShiftPainterSheet: React.FC<ShiftPainterSheetProps> = ({
               [
                 { key: 'rotation_6x4' as const, label: 'Bloque 6×4' },
                 {
+                  key: 'extras' as const,
+                  label:
+                    modifiedAndExtraShifts.length > 0
+                      ? `Extras (${modifiedAndExtraShifts.length})`
+                      : 'Extras',
+                },
+                {
                   key: 'rest_days' as const,
-                  label: `Días Libres (${displayedRestWindows.length})`,
+                  label: `Libres (${displayedRestWindows.length})`,
                 },
                 { key: 'painter' as const, label: 'Plantillas' },
               ] as const
@@ -462,6 +578,117 @@ export const ShiftPainterSheet: React.FC<ShiftPainterSheetProps> = ({
                 contentContainerStyle={styles.scrollBody}
                 keyboardShouldPersistTaps="handled"
               >
+              {/* Acción Rápida: Alargar bloque 6x4 (+1 año desde el último bloque registrado) */}
+              {lastRotation6x4State && onExtendRotation6x4ByOneYear ? (
+                <View
+                  style={[
+                    styles.quickExtendCard,
+                    {
+                      backgroundColor: CALENDAR_COLORS.coralSoft,
+                      borderColor: CALENDAR_COLORS.coralBorder,
+                    },
+                  ]}
+                >
+                  <View style={styles.quickExtendHeader}>
+                    <Zap
+                      size={15}
+                      color={CALENDAR_COLORS.coral}
+                      strokeWidth={2.2}
+                    />
+                    <Text
+                      style={[
+                        styles.quickExtendTitle,
+                        { color: theme.textPrimary },
+                      ]}
+                    >
+                      Alargar bloque 6×4 (+1 año rápido)
+                    </Text>
+                  </View>
+                  <Text
+                    style={[
+                      styles.quickExtendDesc,
+                      { color: theme.textSecondary },
+                    ]}
+                  >
+                    Último bloque registrado:{' '}
+                    <Text style={{ color: theme.textPrimary, fontWeight: '700' }}>
+                      {formatShortDateEs(lastRotation6x4State.lastDateKey)} (
+                      {lastRotation6x4State.lastCycleStepCode} ·{' '}
+                      {lastRotation6x4State.lastCycleStepLabel})
+                    </Text>
+                    . Continuará automáticamente desde{' '}
+                    <Text style={{ color: theme.textPrimary, fontWeight: '700' }}>
+                      {formatShortDateEs(lastRotation6x4State.nextStartDateKey)} (
+                      {lastRotation6x4State.nextCycleStepCode})
+                    </Text>{' '}
+                    hasta{' '}
+                    <Text style={{ color: theme.textPrimary, fontWeight: '700' }}>
+                      {formatShortDateEs(lastRotation6x4State.nextEndDateKey)}
+                    </Text>{' '}
+                    sin sobrescribir turnos extras.
+                  </Text>
+                  <Pressable
+                    onPress={handleQuickExtendOneYear}
+                    style={[
+                      styles.quickExtendBtn,
+                      { backgroundColor: CALENDAR_COLORS.coral },
+                    ]}
+                  >
+                    <Plus size={14} color="#FFFFFF" strokeWidth={2.4} />
+                    <Text style={styles.quickExtendBtnText}>
+                      Alargar 1 año desde {lastRotation6x4State.nextStartDateKey}
+                    </Text>
+                  </Pressable>
+                </View>
+              ) : null}
+
+              {/* Migración opcional de turnos futuros con horario antiguo 06-14 / 14-22 / 22-06 */}
+              {legacyFutureShiftsCount > 0 && onMigrateLegacyFutureShifts ? (
+                <View
+                  style={[
+                    styles.legacyBanner,
+                    {
+                      backgroundColor: theme.inputBg,
+                      borderColor: hexWithAlpha('#F59E0B', 0.45),
+                    },
+                  ]}
+                >
+                  <View style={styles.legacyTextCol}>
+                    <Text
+                      style={[
+                        styles.legacyTitle,
+                        { color: theme.textPrimary },
+                      ]}
+                    >
+                      {legacyFutureShiftsCount} turnos futuros con horario antiguo
+                    </Text>
+                    <Text
+                      style={[
+                        styles.legacySub,
+                        { color: theme.textSecondary },
+                      ]}
+                    >
+                      Actualizar turnos base futuros a 08–16 / 16–00 / 00–08 sin tocar extras ni historial.
+                    </Text>
+                  </View>
+                  <Pressable
+                    onPress={() => onMigrateLegacyFutureShifts()}
+                    style={[
+                      styles.legacyBtn,
+                      {
+                        backgroundColor: hexWithAlpha('#F59E0B', 0.18),
+                        borderColor: hexWithAlpha('#F59E0B', 0.5),
+                      },
+                    ]}
+                  >
+                    <RefreshCw size={12} color="#F59E0B" strokeWidth={2.2} />
+                    <Text style={[styles.legacyBtnText, { color: '#F59E0B' }]}>
+                      Actualizar
+                    </Text>
+                  </Pressable>
+                </View>
+              ) : null}
+
               {/* Patrón 10 días */}
               <View
                 style={[
@@ -701,9 +928,9 @@ export const ShiftPainterSheet: React.FC<ShiftPainterSheetProps> = ({
               {/* Configuración de 2 Mañanas, 2 Tardes, 2 Noches */}
               {(
                 [
-                  { key: 'morning' as const, badge: '2 MAÑANAS' },
-                  { key: 'afternoon' as const, badge: '2 TARDES' },
-                  { key: 'night' as const, badge: '2 NOCHES (Cruza 00:00)' },
+                  { key: 'morning' as const, badge: '2 MAÑANAS (08:00–16:00)' },
+                  { key: 'afternoon' as const, badge: '2 TARDES (16:00–00:00)' },
+                  { key: 'night' as const, badge: '2 NOCHES (00:00–08:00)' },
                 ] as const
               ).map(({ key, badge }) => {
                 const slot = rotationConfig[key];
@@ -756,7 +983,7 @@ export const ShiftPainterSheet: React.FC<ShiftPainterSheetProps> = ({
                         onChangeText={(val) =>
                           updateRotationSlot(key, { startTime: val })
                         }
-                        placeholder="06:00"
+                        placeholder="08:00"
                         placeholderTextColor={theme.textMuted}
                         style={[
                           styles.slotTimeInput,
@@ -772,7 +999,7 @@ export const ShiftPainterSheet: React.FC<ShiftPainterSheetProps> = ({
                         onChangeText={(val) =>
                           updateRotationSlot(key, { endTime: val })
                         }
-                        placeholder="14:00"
+                        placeholder="16:00"
                         placeholderTextColor={theme.textMuted}
                         style={[
                           styles.slotTimeInput,
@@ -982,6 +1209,205 @@ export const ShiftPainterSheet: React.FC<ShiftPainterSheetProps> = ({
                 </View>
               </View>
             </>
+          ) : activeTab === 'extras' ? (
+            <ScrollView
+              style={[{ maxHeight: scrollMaxHeightSimple }, webVerticalScrollStyle]}
+              showsVerticalScrollIndicator
+              nestedScrollEnabled
+              contentContainerStyle={styles.scrollBody}
+            >
+              <View
+                style={[
+                  styles.quickExtendCard,
+                  {
+                    backgroundColor: CALENDAR_COLORS.coralSoft,
+                    borderColor: CALENDAR_COLORS.coralBorder,
+                  },
+                ]}
+              >
+                <View style={styles.quickExtendHeader}>
+                  <Zap
+                    size={15}
+                    color={CALENDAR_COLORS.coral}
+                    strokeWidth={2.2}
+                  />
+                  <Text
+                    style={[
+                      styles.quickExtendTitle,
+                      { color: theme.textPrimary },
+                    ]}
+                  >
+                    Turnos extras y modificaciones
+                  </Text>
+                </View>
+                <Text
+                  style={[
+                    styles.quickExtendDesc,
+                    { color: theme.textSecondary },
+                  ]}
+                >
+                  Registra extensiones de jornada (ej. Mañana +4h), turnos extras en días libres, permutas o dobles turnos. Se reflejan automáticamente en tu Reporte Mensual.
+                </Text>
+                {onOpenShiftAdjustment ? (
+                  <Pressable
+                    onPress={() => {
+                      onClose();
+                      onOpenShiftAdjustment(selectedDateKey);
+                    }}
+                    style={[
+                      styles.quickExtendBtn,
+                      { backgroundColor: CALENDAR_COLORS.coral },
+                    ]}
+                  >
+                    <Plus size={14} color="#FFFFFF" strokeWidth={2.4} />
+                    <Text style={styles.quickExtendBtnText}>
+                      Registrar extra / ajustar día ({formatShortDateEs(selectedDateKey)})
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </View>
+
+              {modifiedAndExtraShifts.length === 0 ? (
+                <View
+                  style={[
+                    styles.previewBanner,
+                    {
+                      backgroundColor: theme.inputBg,
+                      borderColor: theme.glassBorder,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.sectionLabel,
+                      { color: theme.textPrimary },
+                    ]}
+                  >
+                    Sin horas extras ni cambios registrados aún
+                  </Text>
+                  <Text
+                    style={[styles.cycleHint, { color: theme.textSecondary }]}
+                  >
+                    Toca el botón de arriba o cualquier turno en tu calendario para extender la jornada, agregar un turno extra o permutar turno.
+                  </Text>
+                </View>
+              ) : (
+                modifiedAndExtraShifts.map((blk) => {
+                  const kind = blk.shiftKind ?? 'regular';
+                  const kindLabel =
+                    kind === 'extra_shift'
+                      ? 'Turno extra'
+                      : kind === 'double_shift'
+                        ? 'Doble turno'
+                        : kind === 'swapped'
+                          ? blk.extraMinutes > 0
+                            ? 'Permuta + extra'
+                            : 'Permuta'
+                          : 'Extensión';
+                  const payClp = computeOvertimePayClp(
+                    blk.extraMinutes,
+                    overtimeHourlyRate
+                  );
+                  return (
+                    <Pressable
+                      key={blk.id}
+                      onPress={() => {
+                        if (onOpenShiftAdjustment) {
+                          onClose();
+                          onOpenShiftAdjustment(blk.dateKey);
+                        } else {
+                          onJumpToDate(blk.dateKey);
+                          onClose();
+                        }
+                      }}
+                      style={[
+                        styles.extraItemCard,
+                        {
+                          backgroundColor: theme.inputBg,
+                          borderColor: hexWithAlpha(
+                            blk.color || CALENDAR_COLORS.coral,
+                            0.38
+                          ),
+                        },
+                      ]}
+                    >
+                      <View style={styles.extraItemMain}>
+                        <View style={styles.extraItemTopRow}>
+                          <Text
+                            style={[
+                              styles.extraItemTitle,
+                              { color: theme.textPrimary },
+                            ]}
+                            numberOfLines={1}
+                          >
+                            {formatShortDateEs(blk.dateKey)} · {blk.title}
+                          </Text>
+                          <View
+                            style={[
+                              styles.extraBadge,
+                              {
+                                backgroundColor:
+                                  blk.extraMinutes > 0
+                                    ? CALENDAR_COLORS.coralSoft
+                                    : theme.pillBg,
+                              },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.extraBadgeText,
+                                {
+                                  color:
+                                    blk.extraMinutes > 0
+                                      ? CALENDAR_COLORS.coral
+                                      : theme.textSecondary,
+                                },
+                              ]}
+                            >
+                              {blk.extraMinutes > 0
+                                ? formatExtraMinutesLabel(blk.extraMinutes)
+                                : kindLabel}
+                            </Text>
+                          </View>
+                        </View>
+                        <Text
+                          style={[
+                            styles.extraItemMeta,
+                            { color: theme.textSecondary },
+                          ]}
+                        >
+                          {kindLabel} · {blk.startTime}–{blk.endTime}
+                          {blk.extraMinutes > 0
+                            ? ` · ${formatClpAmount(payClp)} est.`
+                            : ''}
+                          {blk.overtimeNotes ? ` · ${blk.overtimeNotes}` : ''}
+                        </Text>
+                      </View>
+                      {onRevertShiftAdjustment ? (
+                        <Pressable
+                          onPress={(e) => {
+                            e.stopPropagation();
+                            onRevertShiftAdjustment(blk.id);
+                          }}
+                          hitSlop={8}
+                          style={[
+                            styles.extraRevertBtn,
+                            { backgroundColor: theme.card },
+                          ]}
+                          accessibilityLabel="Revertir o eliminar turno extra"
+                        >
+                          {kind === 'extra_shift' || kind === 'double_shift' ? (
+                            <Trash2 size={13} color="#EF4444" />
+                          ) : (
+                            <RotateCcw size={13} color={CALENDAR_COLORS.coral} />
+                          )}
+                        </Pressable>
+                      ) : null}
+                    </Pressable>
+                  );
+                })
+              )}
+            </ScrollView>
           ) : activeTab === 'rest_days' ? (
             <ScrollView
               style={[{ maxHeight: scrollMaxHeightSimple }, webVerticalScrollStyle]}
@@ -1664,6 +2090,119 @@ const styles = StyleSheet.create({
     minWidth: 0,
     maxWidth: '100%',
     overflow: 'hidden',
+  },
+  quickExtendCard: {
+    padding: spacing.md,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    gap: 8,
+  },
+  quickExtendHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  quickExtendTitle: {
+    fontSize: 13.5,
+    fontWeight: '700',
+  },
+  quickExtendDesc: {
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  quickExtendBtn: {
+    height: 36,
+    borderRadius: radii.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    marginTop: 2,
+  },
+  quickExtendBtnText: {
+    color: '#FFFFFF',
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  legacyBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+    padding: spacing.sm + 2,
+    borderRadius: radii.md,
+    borderWidth: 1,
+  },
+  legacyTextCol: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  legacyTitle: {
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  legacySub: {
+    fontSize: 11.5,
+    lineHeight: 15,
+  },
+  legacyBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: radii.pill,
+    borderWidth: 1,
+  },
+  legacyBtnText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  extraItemCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+    padding: spacing.md,
+    borderRadius: radii.md,
+    borderWidth: 1,
+  },
+  extraItemMain: {
+    flex: 1,
+    minWidth: 0,
+    gap: 3,
+  },
+  extraItemTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  extraItemTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    flex: 1,
+  },
+  extraItemMeta: {
+    fontSize: 11.5,
+  },
+  extraBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: radii.pill,
+  },
+  extraBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  extraRevertBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   tabText: {
     fontSize: 12,
